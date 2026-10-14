@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: study
+      POSTGRES_PASSWORD: study_local_only
+      POSTGRES_DB: study_db
+    ports:
+      - '127.0.0.1:15432:5432'
+    volumes:
+      - study_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U study -d study_db']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+volumes:
+  study_db_data:

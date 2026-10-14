@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "AI Study Assistant",
+    "slug": "ai-study-assistant",
+    "scheme": "aistudy",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#FBF8F2",
+    "newArchEnabled": true,
+    "web": {"bundler": "metro", "name": "AI Study Assistant"},
+    "ios": {"supportsTablet": true, "bundleIdentifier": "com.example.aistudyassistant"},
+    "android": {"package": "com.example.aistudyassistant", "edgeToEdgeEnabled": true},
+    "plugins": ["expo-router", "expo-document-picker", "expo-splash-screen"],
+    "experiments": {"typedRoutes": false}
+  }
+}

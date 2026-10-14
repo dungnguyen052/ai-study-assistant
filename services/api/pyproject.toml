@@ -1,0 +1,7 @@
+[tool.ruff]
+line-length = 140
+exclude = ['migrations/versions']
+
+[tool.pytest.ini_options]
+testpaths = ['tests']
+pythonpath = ['.']
