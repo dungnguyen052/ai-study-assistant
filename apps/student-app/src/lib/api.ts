@@ -36,44 +36,101 @@ const URL_ROOT = (
     : (process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000/api/v1")
 ).replace(/\/$/, "");
 
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+function getErrorMessage(detail: unknown, status: number): string {
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.flatMap((issue: unknown) => {
+      if (typeof issue === "string") return issue.trim() ? [issue] : [];
+      if (!issue || typeof issue !== "object" || !("msg" in issue)) return [];
+      return typeof issue.msg === "string" && issue.msg.trim()
+        ? [issue.msg]
+        : [];
+    });
+    if (messages.length) return messages.join("; ");
+  }
+  return `Không thể hoàn tất yêu cầu (HTTP ${status}). Vui lòng thử lại.`;
+}
+
+async function requestResponse(
+  endpoint: string,
+  token?: string | null,
+  init?: RequestInit,
+): Promise<Response> {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (init?.body && !(init.body instanceof FormData))
+    headers["Content-Type"] = "application/json";
+  let response: Response;
+  try {
+    response = await fetch(`${URL_ROOT}${endpoint}`, {
+      ...init,
+      headers: { ...headers, ...init?.headers },
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    throw new Error(
+      "Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.",
+    );
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new ApiError(
+      response.status,
+      getErrorMessage(error?.detail, response.status),
+    );
+  }
+  return response;
+}
+
 export async function request<T>(
   endpoint: string,
   token?: string | null,
   init?: RequestInit,
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-  if (init?.body && !(init.body instanceof FormData))
-    headers["Content-Type"] = "application/json";
-  const response = await fetch(`${URL_ROOT}${endpoint}`, {
-    ...init,
-    headers: { ...headers, ...init?.headers },
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(
-      error?.detail ?? `Lỗi kết nối API (HTTP ${response.status})`,
-    );
-  }
+  const response = await requestResponse(endpoint, token, init);
   return response.status === 204
     ? (undefined as T)
     : ((await response.json()) as T);
 }
 
+export async function requestBlob(
+  endpoint: string,
+  token: string,
+  init?: RequestInit,
+): Promise<Blob> {
+  const response = await requestResponse(endpoint, token, init);
+  return response.blob();
+}
+
 export async function uploadFile(
   token: string,
   asset: DocumentPickerAsset,
+  courseId?: string,
 ): Promise<Document> {
   const form = new FormData();
   if (Platform.OS === "web" && asset.file) {
     form.append("file", asset.file, asset.name);
   } else {
+    const { File } = await import("expo-file-system");
+    const file = new File(asset.uri);
+    // Expo fetch reads bytes(), while the picker cache URI has a generated name.
     form.append("file", {
-      uri: asset.uri,
       name: asset.name,
-      type: asset.mimeType ?? "application/octet-stream",
+      type: asset.mimeType ?? (file.type || "application/octet-stream"),
+      bytes: () => file.bytes(),
     } as unknown as Blob);
   }
+  if (courseId !== undefined) form.append("course_id", courseId);
   return request<Document>("/documents", token, { method: "POST", body: form });
 }
 

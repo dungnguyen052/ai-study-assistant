@@ -15,8 +15,8 @@ export function Pill({ children, tint = C.softPeach }: { children: ReactNode; ti
 export function Action({ title, onPress, secondary = false, disabled = false }: { title: string; onPress: () => void; secondary?: boolean; disabled?: boolean }) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.action, { backgroundColor: secondary ? C.white : C.indigo, borderColor: secondary ? C.stroke : C.indigo, opacity: disabled ? 0.5 : 1 }]}><Text style={{ color: secondary ? C.ink : C.white, fontWeight: '700', fontSize: 14 }}>{title}</Text></Pressable>;
 }
-export function Field({ placeholder, value, onChangeText, secureTextEntry, multiline }: { placeholder: string; value: string; onChangeText: (v: string) => void; secureTextEntry?: boolean; multiline?: boolean }) {
-  return <TextInput placeholder={placeholder} placeholderTextColor={C.muted} value={value} onChangeText={onChangeText} secureTextEntry={secureTextEntry} multiline={multiline} style={[styles.input, multiline ? { minHeight: 120, textAlignVertical: 'top' } : null]} autoCapitalize="none" />;
+export function Field({ placeholder, value, onChangeText, secureTextEntry, multiline, editable = true }: { placeholder: string; value: string; onChangeText: (v: string) => void; secureTextEntry?: boolean; multiline?: boolean; editable?: boolean }) {
+  return <TextInput accessibilityLabel={placeholder} placeholder={placeholder} placeholderTextColor={C.muted} value={value} onChangeText={onChangeText} secureTextEntry={secureTextEntry} multiline={multiline} editable={editable} style={[styles.input, multiline ? { minHeight: 120, textAlignVertical: 'top' } : null]} autoCapitalize="none" />;
 }
 const styles = StyleSheet.create({
   heading: { fontSize: 28, fontWeight: '800', color: C.ink, letterSpacing: -0.7 },

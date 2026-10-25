@@ -1,55 +1,70 @@
-import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "expo-router";
-import { Pressable, Text, View, useWindowDimensions } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { ActivityIndicator, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { Shell } from "../src/components/shell";
-import { Action, Card, Field, Heading, Pill } from "../src/components/ui";
+import { Action, Card, Heading, Pill } from "../src/components/ui";
+import { CourseForm } from "../src/components/course-form";
 import { C } from "../src/theme/tokens";
 import { sampleCourses } from "../src/data/demo";
-import { request, type Course } from "../src/lib/api";
+import { type Course } from "../src/lib/api";
+import { courseApi, courseErrorMessage, type CourseInput } from "../src/lib/courses";
 import { useAuth } from "../src/lib/auth";
 
 export default function Courses() {
   const { token, demo } = useAuth();
   const [courses, setCourses] = useState<Course[]>([]);
-  const [title, setTitle] = useState("");
-  const [subject, setSubject] = useState("");
   const [adding, setAdding] = useState(false);
+  const [loading, setLoading] = useState(!demo);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const pendingLoad = useRef<AbortController | null>(null);
+  const activeToken = useRef(token);
+  activeToken.current = token;
   const router = useRouter();
   const { width } = useWindowDimensions();
   const refresh = useCallback(() => {
-    if (token)
-      request<Course[]>("/courses", token)
-        .then(setCourses)
-        .catch((err) => setError(err.message));
-  }, [token]);
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-  async function add() {
-    if (!title.trim() || !token) return;
-    try {
-      setError("");
-      await request<Course>("/courses", token, {
-        method: "POST",
-        body: JSON.stringify({
-          title: title.trim(),
-          subject: subject.trim() || "Cá nhân",
-        }),
-      });
-      setAdding(false);
-      setTitle("");
-      setSubject("");
-      refresh();
-    } catch (e) {
-      setError((e as Error).message);
+    pendingLoad.current?.abort();
+    if (!token || demo) {
+      setLoading(false);
+      return;
     }
+    const controller = new AbortController();
+    pendingLoad.current = controller;
+    setLoading(true);
+    setError("");
+    courseApi.list(token, controller.signal)
+      .then((data) => { if (!controller.signal.aborted) setCourses(data); })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) setError(courseErrorMessage(err));
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+  }, [token, demo]);
+  useEffect(() => {
+    setCourses([]);
+    setAdding(false);
+    setSuccess("");
+    setError("");
+  }, [token, demo]);
+  useFocusEffect(useCallback(() => {
+    refresh();
+    return () => pendingLoad.current?.abort();
+  }, [refresh]));
+  async function add(input: CourseInput) {
+    if (!token) throw new Error("Vui lòng đăng nhập để tạo môn học.");
+    const created = await courseApi.create(input, token);
+    if (activeToken.current !== token) return;
+    pendingLoad.current?.abort();
+    setLoading(false);
+    setCourses((old) => [created, ...old.filter((c) => c.id !== created.id)]);
+    setAdding(false);
+    setError("");
+    setSuccess("Đã tạo môn học.");
   }
   const list = demo
     ? sampleCourses.map((c) => ({ ...c, description: "", created_at: "" }))
     : courses.map((c) => ({
         ...c,
-        icon: c.title[0].toUpperCase(),
+        icon: (Array.from(c.title)[0] || "▤").toUpperCase(),
         color: "#E5ECFF",
         progress: 0,
         detail: c.subject,
@@ -63,31 +78,32 @@ export default function Courses() {
         <Pill tint={C.softYellow}>
           Dữ liệu minh họa · Đăng nhập để tạo môn thật
         </Pill>
-      ) : (
+      ) : !adding && (
         <Action
-          title={adding ? "Đóng form tạo môn" : "+ Thêm môn học"}
-          onPress={() => setAdding((v) => !v)}
+          title="+ Thêm môn học"
+          onPress={() => { setAdding(true); setSuccess(""); }}
+          disabled={loading}
         />
       )}
       {adding && !demo && (
-        <Card style={{ gap: 10, marginTop: 16 }}>
-          <Field
-            placeholder="Tên môn học (ví dụ: Giải thuật)"
-            value={title}
-            onChangeText={setTitle}
-          />
-          <Field
-            placeholder="Lĩnh vực (ví dụ: CNTT)"
-            value={subject}
-            onChangeText={setSubject}
-          />
-          <Action title="Lưu môn học" onPress={add} />
+        <CourseForm onSave={add} onCancel={() => setAdding(false)} />
+      )}
+      {!!success && !demo && (
+        <Text accessibilityLiveRegion="polite" style={{ marginTop: 12, color: C.indigo }}>{success}</Text>
+      )}
+      {!demo && loading && (
+        <View style={{ marginTop: 18, gap: 8 }}>
+          <ActivityIndicator color={C.indigo} />
+          <Text style={{ color: C.muted }}>Đang tải môn học...</Text>
+        </View>
+      )}
+      {!demo && !!error && (
+        <Card style={{ marginTop: 16, gap: 12 }}>
+          <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>
+          <Action title="Thử tải lại" onPress={refresh} secondary disabled={loading} />
         </Card>
       )}
-      {!!error && (
-        <Text style={{ marginTop: 12, color: C.danger }}>{error}</Text>
-      )}
-      {!demo && !courses.length && (
+      {!demo && !loading && !error && !courses.length && (
         <Card style={{ marginTop: 18 }}>
           <Text style={{ color: C.muted }}>
             Chưa có môn học nào. Hãy tạo môn đầu tiên của bạn.
@@ -105,6 +121,8 @@ export default function Courses() {
         {list.map((course, i) => (
           <Pressable
             key={course.id}
+            accessibilityRole="button"
+            accessibilityLabel={`Mở môn học ${course.title}`}
             onPress={() =>
               router.push({
                 pathname: "/course/[id]",
@@ -145,7 +163,7 @@ export default function Courses() {
             <Text style={{ color: C.muted, fontSize: 13 }}>
               {course.detail ?? course.subject}
             </Text>
-            <View
+            {demo && <View
               style={{
                 height: 7,
                 backgroundColor: C.canvas,
@@ -161,7 +179,7 @@ export default function Courses() {
                   borderRadius: 20,
                 }}
               />
-            </View>
+            </View>}
             <Text style={{ color: C.indigo, fontWeight: "700", fontSize: 12 }}>
               {demo ? `${course.progress}% minh họa` : "Mở không gian học →"}
             </Text>
