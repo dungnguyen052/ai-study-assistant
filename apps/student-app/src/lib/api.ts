@@ -27,6 +27,8 @@ export type Document = {
   size_bytes: number;
   media_type: string;
   course_id: string | null;
+  processing_status: "pending" | "unprocessed" | "ready" | "empty" | "failed" | "unsupported";
+  processing_error: string | null;
   uploaded_at: string;
 };
 
@@ -35,6 +37,12 @@ const URL_ROOT = (
     ? (process.env.EXPO_PUBLIC_API_URL_ANDROID ?? "http://10.0.2.2:8000/api/v1")
     : (process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000/api/v1")
 ).replace(/\/$/, "");
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -84,6 +92,7 @@ async function requestResponse(
   }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
+    if (response.status === 401 && token) unauthorizedHandler?.();
     throw new ApiError(
       response.status,
       getErrorMessage(error?.detail, response.status),

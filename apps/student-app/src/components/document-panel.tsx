@@ -18,6 +18,15 @@ import {
 
 type Preview = { id: string; name: string; url: string };
 
+const processingLabels: Record<Document["processing_status"], string> = {
+  pending: "Đang xử lý nội dung",
+  unprocessed: "Chưa xử lý nội dung",
+  ready: "Đã sẵn sàng cho tìm kiếm",
+  empty: "Không tìm thấy văn bản",
+  failed: "Xử lý nội dung thất bại",
+  unsupported: "Chưa hỗ trợ trích xuất định dạng này",
+};
+
 export function DocumentPanel({ courseId, disabled = false }: { courseId?: string; disabled?: boolean }) {
   const { token, demo } = useAuth();
   const [documents, setDocuments] = useState<Document[]>([]);
@@ -256,6 +265,10 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
             <View style={{ flex: 1, gap: 5 }}>
               <Text style={{ color: C.ink, fontWeight: "800" }}>{doc.original_name}</Text>
               <Text style={{ color: C.muted, fontSize: 12 }}>{(doc.size_bytes / 1024 / 1024).toFixed(2)} MB</Text>
+              <Text style={{ color: C.muted, fontSize: 12 }}>
+                {processingLabels[doc.processing_status] ?? "Chưa rõ trạng thái xử lý"}
+              </Text>
+              {!!doc.processing_error && <Text style={{ color: C.muted, fontSize: 12 }}>{doc.processing_error}</Text>}
             </View>
           </View>
           {!demo && (

@@ -1,6 +1,7 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { request, type User } from "./api";
+import { request, setUnauthorizedHandler, type User } from "./api";
+import { clearStoredToken, loadStoredToken, storeToken } from "./session";
 
 type AuthContextValue = {
   token: string | null;
@@ -18,6 +19,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [demo, setDemo] = useState(true);
 
+  function clearSession() {
+    setToken(null);
+    setUser(null);
+    setDemo(true);
+    void clearStoredToken();
+  }
+
+  useEffect(() => {
+    let active = true;
+    setUnauthorizedHandler(() => { if (active) clearSession(); });
+    loadStoredToken()
+      .then(async (storedToken) => {
+        if (!storedToken) return;
+        const profile = await request<User>("/users/me", storedToken);
+        if (!active) return;
+        setToken(storedToken);
+        setUser(profile);
+        setDemo(false);
+      })
+      .catch(() => { if (active) clearSession(); });
+    return () => {
+      active = false;
+      setUnauthorizedHandler(null);
+    };
+  }, []);
+
   async function login(email: string, password: string) {
     const result = await request<{ access_token: string }>(
       "/auth/login",
@@ -25,6 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       { method: "POST", body: JSON.stringify({ email, password }) },
     );
     const profile = await request<User>("/users/me", result.access_token);
+    await storeToken(result.access_token);
     setToken(result.access_token);
     setUser(profile);
     setDemo(false);
@@ -37,9 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await login(email, password);
   }
   function logout() {
-    setToken(null);
-    setUser(null);
-    setDemo(true);
+    clearSession();
   }
   function viewDemo() {
     logout();

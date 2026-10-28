@@ -14,9 +14,10 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import current_user
-from app.models import Document, User
-from app.schemas.contracts import DocumentRead
+from app.models import Document, DocumentChunk, User
+from app.schemas.contracts import DocumentChunkRead, DocumentRead
 from app.services.ownership import own_course, own_document
+from app.services.document_processing import process_document
 
 router = APIRouter()
 ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.pptx'}
@@ -109,6 +110,23 @@ async def upload_document(
     document = Document(owner_id=user.id, course_id=course_id, original_name=raw_name, storage_key=key, size_bytes=len(content), media_type=MEDIA_TYPES[ext])
     try:
         db.add(document)
+        db.flush()
+        result = process_document(content, ext)
+        document.processing_status = result.status
+        document.processing_error = result.error
+        db.add_all([
+            DocumentChunk(
+                document_id=document.id,
+                owner_id=user.id,
+                course_id=course_id,
+                chunk_index=index,
+                content=chunk.content,
+                page_number=chunk.page_number,
+                start_offset=chunk.start_offset,
+                end_offset=chunk.end_offset,
+            )
+            for index, chunk in enumerate(result.chunks)
+        ])
         db.commit()
     except Exception:
         db.rollback()
@@ -117,6 +135,16 @@ async def upload_document(
         raise
     db.refresh(document)
     return document
+
+
+@router.get('/documents/{document_id}/chunks', response_model=list[DocumentChunkRead], tags=['documents'])
+def list_document_chunks(document_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    own_document(db, user, document_id)
+    return db.scalars(
+        select(DocumentChunk)
+        .where(DocumentChunk.document_id == document_id, DocumentChunk.owner_id == user.id)
+        .order_by(DocumentChunk.chunk_index)
+    ).all()
 
 
 @router.get('/documents/{document_id}/download', tags=['documents'])

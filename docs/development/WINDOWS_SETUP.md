@@ -67,7 +67,7 @@ Không có iOS Simulator native trên Windows. Chỉ có thể kiểm thử giao
 
 ## Lỗi thường gặp
 - `ModuleNotFoundError`: cài package trong đúng `.venv`.
-- DB connection refused: `docker ps`, kiểm tra port 5432, `.env`.
+- DB connection refused: `docker ps`, kiểm tra host port 15432 và cấu hình `DATABASE_URL`.
 - Android `Network request failed`: sai `EXPO_PUBLIC_API_URL`, chưa chạy API, firewall hoặc Metro chưa khởi động lại.
 - Expo version mismatch: ở root chạy `npx expo install --fix` trong `apps/student-app`, sau đó `npx expo-doctor`.
 - iOS Simulator không xuất hiện trên Windows: đây là giới hạn nền tảng, không phải lỗi dự án.

@@ -3,6 +3,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
+from docx import Document as DocxFile
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
@@ -50,6 +51,36 @@ def office_bytes(extension):
             '</Relationships>'
         ))
         archive.writestr(part, f'<m:{root} xmlns:m="{namespace}/{vocabulary}/2006/main">{body}</m:{root}>')
+    return buffer.getvalue()
+
+
+def text_pdf_bytes(text='Knowledge for retrieval'):
+    stream = f'BT /F1 12 Tf 72 720 Td ({text}) Tj ET\n'.encode()
+    objects = [
+        b'<< /Type /Catalog /Pages 2 0 R >>',
+        b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+        b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        b'<< /Length %d >>\nstream\n' % len(stream) + stream + b'endstream',
+    ]
+    result = bytearray(b'%PDF-1.4\n')
+    offsets = [0]
+    for index, body in enumerate(objects, 1):
+        offsets.append(len(result))
+        result.extend(f'{index} 0 obj\n'.encode() + body + b'\nendobj\n')
+    xref = len(result)
+    result.extend(f'xref\n0 {len(offsets)}\n0000000000 65535 f \n'.encode())
+    for offset in offsets[1:]:
+        result.extend(f'{offset:010} 00000 n \n'.encode())
+    result.extend(f'trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode())
+    return bytes(result)
+
+
+def docx_bytes(text='Knowledge from DOCX'):
+    buffer = BytesIO()
+    document = DocxFile()
+    document.add_paragraph(text)
+    document.save(buffer)
     return buffer.getvalue()
 
 
@@ -118,6 +149,7 @@ def test_foreign_document_ids_and_courses_are_private(client, storage):
     assert client.get('/api/v1/documents', headers=other).json() == []
     assert client.get('/api/v1/documents', params={'course_id': course['id']}, headers=other).status_code == 404
     assert client.get(f'{document_url}/download', headers=other).status_code == 404
+    assert client.get(f'{document_url}/chunks', headers=other).status_code == 404
     assert client.delete(document_url, headers=other).status_code == 404
     assert upload(client, other, course_id=course['id']).status_code == 404
     assert client.get('/api/v1/documents', headers=owner).json() == [document]
@@ -125,10 +157,44 @@ def test_foreign_document_ids_and_courses_are_private(client, storage):
     assert len(list(storage.iterdir())) == 1
 
 
+@pytest.mark.parametrize(('name', 'content', 'expected_text', 'page_number'), [
+    ('knowledge.pdf', text_pdf_bytes(), 'Knowledge for retrieval', 1),
+    ('knowledge.docx', docx_bytes(), 'Knowledge from DOCX', None),
+], ids=['pdf', 'docx'])
+def test_pdf_and_docx_are_extracted_into_owned_chunks(client, storage, name, content, expected_text, page_number):
+    owner = auth(client, 'chunk-owner@example.com')
+    other = auth(client, 'chunk-other@example.com')
+    course = client.post('/api/v1/courses', headers=owner, json={'title': 'RAG source'}).json()
+    document = upload(client, owner, content, name, course['id']).json()
+    assert document['processing_status'] == 'ready'
+    assert document['processing_error'] is None
+    url = f"/api/v1/documents/{document['id']}/chunks"
+    chunks = client.get(url, headers=owner).json()
+    assert chunks
+    assert expected_text in ' '.join(chunk['content'] for chunk in chunks)
+    assert all(chunk['document_id'] == document['id'] for chunk in chunks)
+    assert all(chunk['course_id'] == course['id'] for chunk in chunks)
+    assert chunks[0]['page_number'] == page_number
+    assert client.get(url, headers=other).status_code == 404
+    assert client.delete(f"/api/v1/documents/{document['id']}", headers=owner).status_code == 204
+    assert client.get(url, headers=owner).status_code == 404
+
+
+def test_empty_and_unsupported_documents_keep_original_file_with_clear_status(client, storage):
+    headers = auth(client)
+    empty = upload(client, headers, pdf_bytes(), 'empty-text.pdf').json()
+    unsupported = upload(client, headers, office_bytes('.pptx'), 'slides.pptx').json()
+    assert empty['processing_status'] == 'empty'
+    assert unsupported['processing_status'] == 'unsupported'
+    assert client.get(f"/api/v1/documents/{empty['id']}/chunks", headers=headers).json() == []
+    assert client.get(f"/api/v1/documents/{unsupported['id']}/chunks", headers=headers).json() == []
+
+
 @pytest.mark.parametrize(('method', 'path'), [
     ('get', '/api/v1/documents'),
     ('get', '/api/v1/documents?course_id=known-course'),
     ('get', '/api/v1/documents/known-document/download'),
+    ('get', '/api/v1/documents/known-document/chunks'),
     ('delete', '/api/v1/documents/known-document'),
     ('post', '/api/v1/documents'),
 ])

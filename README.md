@@ -13,7 +13,8 @@
 | Đăng ký, đăng nhập JWT access token | Có source; chưa có refresh token |
 | Môn học cá nhân | Backend CRUD; frontend xem/tạo môn |
 | Ghi chú cá nhân | Backend CRUD; frontend xem/tạo ghi chú |
-| Lưu trữ tài liệu | Backend upload/list/download/delete; frontend upload/list |
+| Lưu trữ tài liệu | Backend upload/list/download/delete; frontend upload/list/open/delete |
+| Xử lý tài liệu | PDF có text và DOCX được trích xuất/chunk; PPTX vẫn lưu được nhưng chưa trích xuất |
 | Practice, Progress | UI và dữ liệu minh họa; quiz có thể làm trong phiên, **không lưu server** |
 | AI Tutor, RAG, Fine-tuning | **Chưa triển khai**, giao diện hiển thị trạng thái đúng |
 | Android/iOS build kiểm chứng | **Chưa thể kiểm chứng trong môi trường tạo artifact** |
@@ -51,6 +52,8 @@ npm run web
 
 ## API docs
 Khi API chạy: `http://localhost:8000/docs`. Hợp đồng OpenAPI sinh tự động từ FastAPI.
+
+PostgreSQL trong Docker được công bố tại `localhost:15432`; Backend và Alembic dùng cổng này theo mặc định. Có thể ghi đè bằng `DATABASE_URL` trong môi trường phát triển.
 
 ## UI và demo data
 Mở ứng dụng lần đầu sẽ hiển thị dữ liệu mẫu để kiểm tra phong cách mà không cần đăng nhập. Các màn hình có nhãn `Bản xem trước`, `Dữ liệu minh họa`. Khi đăng nhập bằng API thật, Courses, Notes, Documents gọi dữ liệu cá nhân từ server.

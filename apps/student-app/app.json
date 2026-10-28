@@ -7,10 +7,9 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "backgroundColor": "#FBF8F2",
-    "newArchEnabled": true,
     "web": {"bundler": "metro", "name": "AI Study Assistant"},
     "ios": {"supportsTablet": true, "bundleIdentifier": "com.example.aistudyassistant"},
-    "android": {"package": "com.example.aistudyassistant", "edgeToEdgeEnabled": true},
+    "android": {"package": "com.example.aistudyassistant"},
     "plugins": ["expo-router", "expo-document-picker", "expo-splash-screen"],
     "experiments": {"typedRoutes": false}
   }

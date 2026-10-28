@@ -88,4 +88,18 @@ class DocumentRead(BaseModel):
     course_id: str | None
     media_type: str
     size_bytes: int
+    processing_status: str
+    processing_error: str | None
     uploaded_at: datetime
+
+
+class DocumentChunkRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    document_id: str
+    course_id: str | None
+    chunk_index: int
+    content: str
+    page_number: int | None
+    start_offset: int
+    end_offset: int

@@ -113,6 +113,17 @@ test("request cancellation preserves the original AbortError", async () => {
   await assert.rejects(api.request("/courses"), (error) => error === abortError);
 });
 
+test("authenticated 401 responses notify session management without affecting anonymous login errors", async () => {
+  const api = loadApi(async () => jsonResponse({ detail: "Expired" }, 401));
+  let notifications = 0;
+  api.setUnauthorizedHandler(() => { notifications++; });
+  await assert.rejects(api.request("/courses", "expired-token"), /Expired/);
+  assert.equal(notifications, 1);
+  await assert.rejects(api.request("/auth/login", null, { method: "POST" }), /Expired/);
+  assert.equal(notifications, 1);
+  api.setUnauthorizedHandler(null);
+});
+
 test("document uploads keep FormData without a JSON Content-Type", async () => {
   let captured;
   const api = loadApi(async (_url, init) => {
