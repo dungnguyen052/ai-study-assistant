@@ -21,6 +21,8 @@ export const documentApi = {
     requestBlob(downloadPath(id), token, { signal }),
   remove: (id: string, token: string) =>
     request<void>(documentPath(id), token, { method: "DELETE" }),
+  index: (id: string, token: string, reindex = false) =>
+    request<Document>(`${documentPath(id)}/index?reindex=${reindex}`, token, { method: "POST" }),
 };
 
 export function validateDocumentAsset(asset: DocumentPickerAsset): string | null {

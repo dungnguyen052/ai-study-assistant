@@ -1,7 +1,7 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.models import Course, Document, Note, User
+from app.models import Conversation, Course, Document, Note, User
 
 
 def own_course(db: Session, user: User, course_id: str) -> Course:
@@ -23,3 +23,10 @@ def own_document(db: Session, user: User, document_id: str) -> Document:
     if not document:
         raise HTTPException(status_code=404, detail='Không tìm thấy tài liệu')
     return document
+
+
+def own_conversation(db: Session, user: User, conversation_id: str) -> Conversation:
+    conversation = db.scalar(select(Conversation).where(Conversation.id == conversation_id, Conversation.owner_id == user.id))
+    if not conversation:
+        raise HTTPException(status_code=404, detail='Không tìm thấy cuộc trò chuyện')
+    return conversation

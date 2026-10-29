@@ -1,4 +1,5 @@
 import os
+os.environ['APP_ENV'] = 'test'
 os.environ['DATABASE_URL'] = 'sqlite+pysqlite:///:memory:'
 os.environ['JWT_SECRET'] = 'test-secret-do-not-use-outside-tests'
 import pytest

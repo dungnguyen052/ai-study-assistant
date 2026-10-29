@@ -12,7 +12,7 @@ export const sampleNotes = [
   { id: 'demo-note-4', title: 'Lỗi thường gặp Python', content: 'Chú ý indentation và giới hạn vòng lặp.', color: '#F5E7FF' },
 ];
 export const sampleDocs = [
-  { id: 'demo-1', original_name: 'Tổng hợp công thức Toán 12.pdf', media_type: 'application/pdf', size_bytes: 2530000, course_id: null, processing_status: 'ready' as const, processing_error: null, uploaded_at: '' },
-  { id: 'demo-2', original_name: 'Bài giảng Hàm số bậc hai.pptx', media_type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', size_bytes: 1270000, course_id: null, processing_status: 'unsupported' as const, processing_error: 'Định dạng này chưa hỗ trợ trích xuất nội dung.', uploaded_at: '' },
-  { id: 'demo-3', original_name: 'Đề cương ôn tập.docx', media_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', size_bytes: 164000, course_id: null, processing_status: 'ready' as const, processing_error: null, uploaded_at: '' },
+  { id: 'demo-1', original_name: 'Tổng hợp công thức Toán 12.pdf', media_type: 'application/pdf', size_bytes: 2530000, course_id: null, processing_status: 'ready' as const, processing_error: null, indexing_status: 'ready' as const, indexing_error: null, embedding_model: 'demo', embedding_dimensions: 768, uploaded_at: '' },
+  { id: 'demo-2', original_name: 'Bài giảng Hàm số bậc hai.pptx', media_type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', size_bytes: 1270000, course_id: null, processing_status: 'unsupported' as const, processing_error: 'Định dạng này chưa hỗ trợ trích xuất nội dung.', indexing_status: 'failed' as const, indexing_error: 'Nội dung chưa sẵn sàng.', embedding_model: null, embedding_dimensions: null, uploaded_at: '' },
+  { id: 'demo-3', original_name: 'Đề cương ôn tập.docx', media_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', size_bytes: 164000, course_id: null, processing_status: 'ready' as const, processing_error: null, indexing_status: 'ready' as const, indexing_error: null, embedding_model: 'demo', embedding_dimensions: 768, uploaded_at: '' },
 ];

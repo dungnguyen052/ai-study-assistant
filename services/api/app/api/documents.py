@@ -1,12 +1,13 @@
 import uuid
 from contextlib import suppress
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 from zlib import error as ZlibError
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,6 +19,7 @@ from app.models import Document, DocumentChunk, User
 from app.schemas.contracts import DocumentChunkRead, DocumentRead
 from app.services.ownership import own_course, own_document
 from app.services.document_processing import process_document
+from app.services.indexing import index_document_task
 
 router = APIRouter()
 ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.pptx'}
@@ -72,6 +74,7 @@ def list_documents(
 
 @router.post('/documents', response_model=DocumentRead, status_code=201, tags=['documents'])
 async def upload_document(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     course_id: str | None = Form(None),
     user: User = Depends(current_user),
@@ -114,6 +117,9 @@ async def upload_document(
         result = process_document(content, ext)
         document.processing_status = result.status
         document.processing_error = result.error
+        if result.status != 'ready':
+            document.indexing_status = 'failed'
+            document.indexing_error = 'Nội dung tài liệu chưa sẵn sàng để lập chỉ mục.'
         db.add_all([
             DocumentChunk(
                 document_id=document.id,
@@ -134,6 +140,8 @@ async def upload_document(
             filepath.unlink(missing_ok=True)
         raise
     db.refresh(document)
+    if document.processing_status == 'ready' and get_settings().ai_enabled and get_settings().ai_auto_index:
+        background_tasks.add_task(index_document_task, document.id)
     return document
 
 
@@ -145,6 +153,36 @@ def list_document_chunks(document_id: str, user: User = Depends(current_user), d
         .where(DocumentChunk.document_id == document_id, DocumentChunk.owner_id == user.id)
         .order_by(DocumentChunk.chunk_index)
     ).all()
+
+
+@router.post('/documents/{document_id}/index', response_model=DocumentRead, status_code=202, tags=['documents'])
+def queue_document_index(
+    document_id: str,
+    background_tasks: BackgroundTasks,
+    reindex: bool = False,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    document = own_document(db, user, document_id)
+    if not get_settings().ai_enabled:
+        raise HTTPException(status_code=503, detail='AI chưa được cấu hình trên máy chủ')
+    if document.processing_status != 'ready':
+        raise HTTPException(status_code=409, detail='Nội dung tài liệu chưa sẵn sàng để lập chỉ mục')
+    if document.indexing_status == 'processing':
+        started = document.indexing_started_at
+        if started and started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        stale = started is None or started < datetime.now(timezone.utc) - timedelta(minutes=10)
+        if not reindex or not stale:
+            raise HTTPException(status_code=409, detail='Tài liệu đang được lập chỉ mục; chỉ thử lại khi trạng thái đã kẹt quá 10 phút')
+    if document.indexing_status == 'ready' and not reindex:
+        return document
+    document.indexing_status = 'pending'
+    document.indexing_error = None
+    db.commit()
+    db.refresh(document)
+    background_tasks.add_task(index_document_task, document.id, reindex)
+    return document
 
 
 @router.get('/documents/{document_id}/download', tags=['documents'])

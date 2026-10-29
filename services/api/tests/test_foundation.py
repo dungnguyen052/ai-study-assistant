@@ -11,7 +11,10 @@ def auth(client, email='student@example.com'):
 
 
 def test_health(client):
-    assert client.get('/api/v1/health').json() == {'status': 'ok', 'version': '0.1.0', 'ai_enabled': False}
+    assert client.get('/api/v1/health').json() == {
+        'status': 'ok', 'version': '0.2.0',
+        'ai_enabled': False, 'ai_status': 'not_configured',
+    }
 
 
 def test_auth_and_courses(client):

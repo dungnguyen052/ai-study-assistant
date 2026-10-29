@@ -24,6 +24,9 @@ venv/
 .coverage
 # Local uploads, data, checkpoints
 uploads/
+backups/
+*.dump
+*.backup
 *.sqlite3
 *.db
 ml/checkpoints/

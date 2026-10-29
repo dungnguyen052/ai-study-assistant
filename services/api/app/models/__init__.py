@@ -1,2 +1,2 @@
-from .entities import Course, Document, DocumentChunk, Note, User
-__all__ = ['Course', 'Document', 'DocumentChunk', 'Note', 'User']
+from .entities import ChatMessage, Conversation, Course, Document, DocumentChunk, MessageCitation, Note, User
+__all__ = ['ChatMessage', 'Conversation', 'Course', 'Document', 'DocumentChunk', 'MessageCitation', 'Note', 'User']

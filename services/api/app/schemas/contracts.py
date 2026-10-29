@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 
@@ -90,6 +90,10 @@ class DocumentRead(BaseModel):
     size_bytes: int
     processing_status: str
     processing_error: str | None
+    indexing_status: str
+    indexing_error: str | None
+    embedding_model: str | None
+    embedding_dimensions: int | None
     uploaded_at: datetime
 
 
@@ -103,3 +107,66 @@ class DocumentChunkRead(BaseModel):
     page_number: int | None
     start_offset: int
     end_offset: int
+
+
+class ConversationCreate(BaseModel):
+    title: str = Field(default='Cuộc trò chuyện mới', min_length=1, max_length=160)
+    course_id: str | None = None
+    document_id: str | None = None
+
+    @field_validator('title')
+    @classmethod
+    def normalize_title(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError('Tiêu đề không được để trống')
+        return normalized
+
+
+class CitationRead(BaseModel):
+    label: str
+    chunk_id: str
+    document_id: str
+    document_name: str
+    page_number: int | None
+    chunk_index: int
+    excerpt: str
+    similarity: float
+
+
+class ChatMessageRead(BaseModel):
+    id: str
+    role: Literal['user', 'assistant']
+    content: str
+    model: str | None
+    created_at: datetime
+    citations: list[CitationRead] = Field(default_factory=list)
+
+
+class ConversationRead(BaseModel):
+    id: str
+    title: str
+    course_id: str | None
+    document_id: str | None
+    created_at: datetime
+    updated_at: datetime
+    messages: list[ChatMessageRead] = Field(default_factory=list)
+
+
+class ChatMessageCreate(BaseModel):
+    content: str = Field(min_length=1, max_length=4000)
+    mode: Literal['question', 'explain'] = 'question'
+
+    @field_validator('content')
+    @classmethod
+    def normalize_content(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError('Câu hỏi không được để trống')
+        return normalized
+
+
+class SummaryRead(BaseModel):
+    content: str
+    model: str
+    citations: list[CitationRead]

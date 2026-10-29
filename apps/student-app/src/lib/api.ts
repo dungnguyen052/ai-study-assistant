@@ -29,6 +29,10 @@ export type Document = {
   course_id: string | null;
   processing_status: "pending" | "unprocessed" | "ready" | "empty" | "failed" | "unsupported";
   processing_error: string | null;
+  indexing_status: "pending" | "processing" | "ready" | "failed";
+  indexing_error: string | null;
+  embedding_model: string | null;
+  embedding_dimensions: number | null;
   uploaded_at: string;
 };
 

@@ -26,6 +26,12 @@ const processingLabels: Record<Document["processing_status"], string> = {
   failed: "Xử lý nội dung thất bại",
   unsupported: "Chưa hỗ trợ trích xuất định dạng này",
 };
+const indexingLabels: Record<Document["indexing_status"], string> = {
+  pending: "AI: chờ lập chỉ mục",
+  processing: "AI: đang tạo embedding",
+  ready: "AI: sẵn sàng hỏi đáp",
+  failed: "AI: lập chỉ mục thất bại",
+};
 
 export function DocumentPanel({ courseId, disabled = false }: { courseId?: string; disabled?: boolean }) {
   const { token, demo } = useAuth();
@@ -203,6 +209,20 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
     }
   }
 
+  async function indexDocument(document: Document) {
+    if (!token || !begin(`index:${document.id}`)) return;
+    try {
+      const queued = await documentApi.index(document.id, token, document.indexing_status !== "pending");
+      if (!isCurrent()) return;
+      setDocuments((old) => old.map((item) => item.id === queued.id ? queued : item));
+      setNotice("Đã gửi yêu cầu lập chỉ mục. Hãy tải lại danh sách để xem trạng thái mới.");
+    } catch (err) {
+      if (isCurrent()) setActionError(documentErrorMessage(err));
+    } finally {
+      finish();
+    }
+  }
+
   const locked = disabled || busy !== null;
   const visible = demo ? (courseId ? [] : sampleDocs) : documents;
 
@@ -269,6 +289,8 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
                 {processingLabels[doc.processing_status] ?? "Chưa rõ trạng thái xử lý"}
               </Text>
               {!!doc.processing_error && <Text style={{ color: C.muted, fontSize: 12 }}>{doc.processing_error}</Text>}
+              <Text style={{ color: C.muted, fontSize: 12 }}>{indexingLabels[doc.indexing_status] ?? "AI: chưa rõ trạng thái"}</Text>
+              {!!doc.indexing_error && <Text style={{ color: C.muted, fontSize: 12 }}>{doc.indexing_error}</Text>}
             </View>
           </View>
           {!demo && (
@@ -277,6 +299,9 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
                 <Action title={busy === `file:${doc.id}` ? "Đang tải tệp..." : Platform.OS === "web" ? "Xem PDF" : "Mở / Lưu tệp"} onPress={() => open(doc)} disabled={locked} />
               )}
               {Platform.OS === "web" && <Action title="Tải xuống" onPress={() => open(doc, true)} secondary disabled={locked} />}
+              {doc.processing_status === "ready" && (
+                <Action title={doc.indexing_status === "processing" ? "Khôi phục nếu bị kẹt" : doc.indexing_status === "ready" ? "Lập chỉ mục lại" : "Lập chỉ mục AI"} onPress={() => indexDocument(doc)} secondary disabled={locked} />
+              )}
               <Action title="Xóa tài liệu" onPress={() => { setPendingDelete(doc); setActionError(""); }} secondary disabled={locked} />
             </View>
           )}

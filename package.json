@@ -8,6 +8,7 @@
     "web": "npm run web --workspace @study/student-app",
     "android": "npm run android --workspace @study/student-app",
     "typecheck": "npm run typecheck --workspace @study/student-app",
+    "test": "npm test --workspace @study/student-app",
     "doctor": "npm exec --workspace @study/student-app -- expo-doctor"
   },
   "engines": {"node": ">=22.13.0"}

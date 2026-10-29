@@ -1,6 +1,7 @@
 services:
   db:
-    image: postgres:17-alpine
+    # Same PostgreSQL major version as Phase 1, with pgvector preinstalled.
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_USER: study
@@ -17,3 +18,5 @@ services:
       retries: 10
 volumes:
   study_db_data:
+    external: true
+    name: infrastructure_study_db_pgvector_v2
