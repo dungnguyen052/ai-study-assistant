@@ -1,7 +1,7 @@
 import os
 from functools import lru_cache
 from pathlib import Path
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     # locally installed PostgreSQL server. Deployments should override this.
     database_url: str = 'postgresql+psycopg://study:study_local_only@127.0.0.1:15432/study_db'
     jwt_secret: str = 'CHANGE_ME_TO_A_LONG_RANDOM_SECRET'
+    app_env: str = 'development'
     cors_origins: str = 'http://localhost:8081,http://localhost:19006'
     upload_dir: str = './uploads'
     max_upload_mb: int = 10
@@ -36,6 +37,12 @@ class Settings(BaseSettings):
         if value != 768:
             raise ValueError('EMBEDDING_DIMENSIONS must be 768 for migration 0003_phase2_ai')
         return value
+
+    @model_validator(mode='after')
+    def reject_default_secret_outside_local(self):
+        if self.jwt_secret == 'CHANGE_ME_TO_A_LONG_RANDOM_SECRET' and self.app_env.lower() not in {'development', 'test'}:
+            raise ValueError('JWT_SECRET mặc định chỉ được dùng trong development hoặc test')
+        return self
 
     @property
     def ai_enabled(self) -> bool:

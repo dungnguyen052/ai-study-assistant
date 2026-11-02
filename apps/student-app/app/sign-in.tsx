@@ -118,9 +118,9 @@ export default function SignIn() {
               color: C.muted,
             }}
           >
-            Phiên đăng nhập hiện lưu trong bộ nhớ ứng dụng; đóng ứng dụng có thể
-            cần đăng nhập lại. Bảo mật phiên và làm mới token sẽ được bổ sung
-            trước khi phát hành.
+            Phiên đăng nhập được lưu bằng SecureStore trên thiết bị và
+            sessionStorage trên web. Web sẽ yêu cầu đăng nhập lại sau khi đóng
+            phiên trình duyệt; hệ thống hiện chưa có refresh token.
           </Text>
         </View>
       </ScrollView>

@@ -144,5 +144,7 @@ def summarize_document(
             SYSTEM_INSTRUCTION,
             'Hợp nhất các bản tóm tắt phần sau thành một bản tóm tắt có cấu trúc, loại bỏ trùng lặp:\n\n' + '\n\n'.join(partials),
         )
-    hits = [SearchHit(chunk, document, 1.0) for chunk in chunks[:settings.rag_top_k]]
-    return GeneratedAnswer(summary, settings.llm_model, hits)
+    # A whole-document summary cannot be attributed honestly to only the first
+    # top-k chunks. Keep the selected document as the source scope in the UI and
+    # omit chunk-level citations until claim-level summary citations are built.
+    return GeneratedAnswer(summary, settings.llm_model, [])

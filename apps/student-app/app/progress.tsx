@@ -1,76 +1,46 @@
+import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { Shell } from "../src/components/shell";
-import { Card, Heading, Pill } from "../src/components/ui";
+import { Card, Heading, Label, Pill } from "../src/components/ui";
 import { C } from "../src/theme/tokens";
+import { useAuth } from "../src/lib/auth";
+import { learningApi, type LearningProgress } from "../src/lib/learning";
 
 export default function Progress() {
-  const bars = [38, 65, 50, 84, 58, 100, 72];
-  return (
-    <Shell>
-      <Heading sub="Hãy nhìn lại những bước nhỏ mà bạn đã đi qua.">
-        Tiến độ học tập 🌿
-      </Heading>
-      <Pill tint={C.softYellow}>
-        Thống kê minh họa · chưa có API lịch sử học tập
-      </Pill>
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          gap: 12,
-          marginTop: 20,
-          marginBottom: 20,
-        }}
-      >
+  const { token, demo } = useAuth();
+  const [data, setData] = useState<LearningProgress | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    setData(null); setError("");
+    if (!demo && token) {
+      setLoading(true);
+      learningApi.progress(token, controller.signal)
+        .then(setData)
+        .catch((err) => { if ((err as Error).name !== "AbortError") setError((err as Error).message); })
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }
+    return () => controller.abort();
+  }, [demo, token]);
+  return <Shell>
+    <Heading sub="Tính trực tiếp từ lịch sử quiz và trạng thái flashcard.">Tiến độ học tập</Heading>
+    {demo && <Pill tint={C.softYellow}>Đăng nhập để xem dữ liệu tiến độ thật</Pill>}
+    {loading && <Text style={{ color: C.muted }}>Đang tải tiến độ...</Text>}
+    {!!error && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>}
+    {data && <>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, marginVertical: 18 }}>
         {[
-          ["24 giờ", "Thời gian học", "#E7ECFF"],
-          ["18", "Buổi luyện tập", "#E5F3E9"],
-          ["36", "Tài liệu đã xem", "#FFF0D1"],
-        ].map(([amount, label, bg]) => (
-          <Card key={label} tint={bg} style={{ flexGrow: 1, minWidth: 140 }}>
-            <Text style={{ color: C.indigo, fontSize: 31, fontWeight: "900" }}>
-              {amount}
-            </Text>
-            <Text style={{ marginTop: 5, color: C.ink, fontSize: 13 }}>
-              {label}
-            </Text>
-          </Card>
-        ))}
+          [`${data.quiz.attempt_count}`, "Lượt làm quiz"],
+          [`${data.quiz.average_score}%`, "Điểm quiz trung bình"],
+          [`${data.quiz.correct_rate}%`, "Tỷ lệ trả lời đúng"],
+          [`${data.flashcards.studied_count}`, "Flashcard đã học"],
+          [`${data.flashcards.remembered_count}`, "Thẻ đã nhớ"],
+          [`${data.flashcards.not_remembered_count}`, "Thẻ chưa nhớ"],
+        ].map(([value, label]) => <Card key={label} style={{ minWidth: 150, flexGrow: 1 }}><Text style={{ color: C.indigo, fontSize: 27, fontWeight: "900" }}>{value}</Text><Text style={{ color: C.muted }}>{label}</Text></Card>)}
       </View>
-      <Card style={{ gap: 18, maxWidth: 700 }}>
-        <Text style={{ fontSize: 18, fontWeight: "900", color: C.ink }}>
-          Những ngày chăm chỉ của bạn
-        </Text>
-        <View
-          style={{
-            height: 195,
-            flexDirection: "row",
-            gap: 14,
-            justifyContent: "space-between",
-            alignItems: "flex-end",
-          }}
-        >
-          {bars.map((bar, i) => (
-            <View key={i} style={{ alignItems: "center", gap: 9, flex: 1 }}>
-              <View
-                style={{
-                  height: `${bar}%`,
-                  width: "90%",
-                  backgroundColor: i === 5 ? C.indigo : "#C8D3FF",
-                  borderRadius: 9,
-                }}
-              />
-              <Text style={{ color: C.muted, fontSize: 11 }}>
-                {["T2", "T3", "T4", "T5", "T6", "T7", "CN"][i]}
-              </Text>
-            </View>
-          ))}
-        </View>
-      </Card>
-      <Text style={{ color: C.muted, marginTop: 20, fontSize: 12 }}>
-        Sau này dữ liệu thật sẽ lấy từ các hoạt động học và kết quả quiz trên
-        server.
-      </Text>
-    </Shell>
-  );
+      <View style={{ gap: 10 }}><Label>Theo môn học</Label>{data.courses.map((course) => <Card key={course.course_id} style={{ gap: 5 }}><Text style={{ color: C.ink, fontWeight: "800" }}>{course.title}</Text><Text style={{ color: C.muted }}>Quiz: {course.quiz_attempt_count} lượt · điểm TB {course.average_quiz_score}%</Text><Text style={{ color: C.muted }}>Flashcard: {course.flashcards_remembered}/{course.flashcards_studied} đã nhớ</Text></Card>)}{!data.courses.length && <Text style={{ color: C.muted }}>Chưa có môn học.</Text>}</View>
+      <View style={{ gap: 10, marginTop: 18 }}><Label>Lịch sử quiz gần đây</Label>{data.quiz.recent_attempts.map((attempt) => <Card key={attempt.id}><Text style={{ color: C.ink }}>{attempt.correct_count}/{attempt.total_questions} · {attempt.score_percent}%</Text><Text style={{ color: C.muted, fontSize: 12 }}>{new Date(attempt.submitted_at).toLocaleString()}</Text></Card>)}{!data.quiz.recent_attempts.length && <Text style={{ color: C.muted }}>Chưa có lượt làm quiz.</Text>}</View>
+    </>}
+  </Shell>;
 }

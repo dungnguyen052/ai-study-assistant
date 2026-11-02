@@ -181,7 +181,8 @@ def test_long_document_summary_reuses_provider_in_groups():
         result = summarize_document(db, user, document, provider=fake)
         assert result.content == 'Câu trả lời có căn cứ [S1].'
         assert len(fake.generated) >= 2
-        assert result.hits
+        # Whole-document summaries intentionally omit misleading chunk-level citations.
+        assert result.hits == []
     engine.dispose()
 
 

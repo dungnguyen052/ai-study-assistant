@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import current_user
 from app.models import ChatMessage, Conversation, Document, DocumentChunk, MessageCitation, User
@@ -117,7 +118,7 @@ def send_message(
         select(ChatMessage)
         .where(ChatMessage.conversation_id == conversation.id)
         .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
-        .limit(8)
+        .limit(get_settings().rag_history_messages)
     ).all()[::-1]
     try:
         answer = answer_from_documents(

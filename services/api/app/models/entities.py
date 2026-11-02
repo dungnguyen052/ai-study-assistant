@@ -120,3 +120,95 @@ class MessageCitation(Base):
     chunk_id: Mapped[str] = mapped_column(ForeignKey('document_chunks.id', ondelete='CASCADE'), index=True)
     label: Mapped[str] = mapped_column(String(16))
     similarity: Mapped[float] = mapped_column(Float)
+
+
+class Quiz(Base):
+    __tablename__ = 'quizzes'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    owner_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), index=True)
+    course_id: Mapped[str | None] = mapped_column(ForeignKey('courses.id', ondelete='SET NULL'), nullable=True, index=True)
+    source_document_id: Mapped[str | None] = mapped_column(ForeignKey('documents.id', ondelete='SET NULL'), nullable=True)
+    source_type: Mapped[str] = mapped_column(String(24), default='manual')
+    title: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class QuizQuestion(Base):
+    __tablename__ = 'quiz_questions'
+    __table_args__ = (UniqueConstraint('quiz_id', 'position', name='uq_quiz_question_position'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    quiz_id: Mapped[str] = mapped_column(ForeignKey('quizzes.id', ondelete='CASCADE'), index=True)
+    prompt: Mapped[str] = mapped_column(Text)
+    explanation: Mapped[str] = mapped_column(Text, default='')
+    position: Mapped[int] = mapped_column(Integer)
+
+
+class QuizChoice(Base):
+    __tablename__ = 'quiz_choices'
+    __table_args__ = (UniqueConstraint('question_id', 'position', name='uq_quiz_choice_position'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    question_id: Mapped[str] = mapped_column(ForeignKey('quiz_questions.id', ondelete='CASCADE'), index=True)
+    content: Mapped[str] = mapped_column(Text)
+    is_correct: Mapped[bool] = mapped_column(default=False)
+    position: Mapped[int] = mapped_column(Integer)
+
+
+class QuizAttempt(Base):
+    __tablename__ = 'quiz_attempts'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    quiz_id: Mapped[str] = mapped_column(ForeignKey('quizzes.id', ondelete='CASCADE'), index=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), index=True)
+    course_id: Mapped[str | None] = mapped_column(ForeignKey('courses.id', ondelete='SET NULL'), nullable=True, index=True)
+    correct_count: Mapped[int] = mapped_column(Integer)
+    total_questions: Mapped[int] = mapped_column(Integer)
+    score_percent: Mapped[float] = mapped_column(Float)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class QuizAttemptAnswer(Base):
+    __tablename__ = 'quiz_attempt_answers'
+    __table_args__ = (UniqueConstraint('attempt_id', 'question_id', name='uq_attempt_question'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    attempt_id: Mapped[str] = mapped_column(ForeignKey('quiz_attempts.id', ondelete='CASCADE'), index=True)
+    question_id: Mapped[str] = mapped_column(String(36))
+    selected_choice_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    is_correct: Mapped[bool] = mapped_column(default=False)
+    prompt_snapshot: Mapped[str] = mapped_column(Text)
+    selected_answer_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
+    correct_answer_snapshot: Mapped[str] = mapped_column(Text)
+    explanation_snapshot: Mapped[str] = mapped_column(Text, default='')
+
+
+class FlashcardDeck(Base):
+    __tablename__ = 'flashcard_decks'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    owner_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), index=True)
+    course_id: Mapped[str | None] = mapped_column(ForeignKey('courses.id', ondelete='SET NULL'), nullable=True, index=True)
+    source_document_id: Mapped[str | None] = mapped_column(ForeignKey('documents.id', ondelete='SET NULL'), nullable=True)
+    source_type: Mapped[str] = mapped_column(String(24), default='manual')
+    title: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class Flashcard(Base):
+    __tablename__ = 'flashcards'
+    __table_args__ = (UniqueConstraint('deck_id', 'position', name='uq_flashcard_position'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    deck_id: Mapped[str] = mapped_column(ForeignKey('flashcard_decks.id', ondelete='CASCADE'), index=True)
+    front: Mapped[str] = mapped_column(Text)
+    back: Mapped[str] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer)
+
+
+class FlashcardLearningState(Base):
+    __tablename__ = 'flashcard_learning_states'
+    __table_args__ = (UniqueConstraint('owner_id', 'card_id', name='uq_flashcard_state_owner_card'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    owner_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), index=True)
+    card_id: Mapped[str] = mapped_column(ForeignKey('flashcards.id', ondelete='CASCADE'), index=True)
+    remembered: Mapped[bool] = mapped_column(default=False)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)

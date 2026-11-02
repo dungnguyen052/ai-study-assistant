@@ -14,6 +14,7 @@ const navigation = [
   { label: 'Tiến độ', icon: '▥', path: '/progress' },
   { label: 'Trợ lý AI', icon: '✧', path: '/tutor' },
   { label: 'Hồ sơ', icon: '◉', path: '/profile' },
+  { label: 'Flashcard', icon: '▢', path: '/flashcards' },
 ];
 
 function Nav({ compact }: { compact: boolean }) {

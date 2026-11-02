@@ -1,144 +1,550 @@
-# AI Study Assistant – Phase 2 v0.2
+# AI Study Assistant
 
-> **Ứng dụng học tập AI cá nhân dành cho sinh viên.** Web + Android + iOS. Nhóm 3 người, kế hoạch 8 tuần. Chốt phong cách **Notebook Atelier** – thân thiện, gọn nhẹ, sắc màu ấm.
+AI Study Assistant là trợ lý học tập dành cho sinh viên, giúp tổ chức môn học, ghi chú, tài liệu và các hoạt động ôn tập trong một không gian cá nhân. Dự án kết hợp nền tảng học tập thông thường với hạ tầng NLP, LLM và Retrieval-Augmented Generation (RAG) để chuẩn bị cho các chức năng hỏi đáp, giải thích và tóm tắt dựa trên tài liệu của người học.
 
-**Đây là sản phẩm đang phát triển.** Không có chức năng giảng viên; Quiz, Flashcard và Progress server thuộc Giai đoạn 3.
+Đây là đồ án đang phát triển, **chưa phải sản phẩm production**. MVP không phụ thuộc AI đã hoàn thành nghiệm thu; provider AI thật và UI/UX cuối cùng vẫn đang được đánh giá.
 
-## Trạng thái thực tế
+## Mục lục
 
-| Hạng mục | v0.1 |
+- [Trạng thái dự án](#trạng-thái-dự-án)
+- [Công nghệ sử dụng](#công-nghệ-sử-dụng)
+- [Chức năng](#chức-năng)
+- [Kiến trúc hệ thống](#kiến-trúc-hệ-thống)
+- [Cấu trúc thư mục](#cấu-trúc-thư-mục)
+- [Yêu cầu môi trường](#yêu-cầu-môi-trường)
+- [Cài đặt từ đầu trên Windows](#cài-đặt-từ-đầu-trên-windows)
+- [Hướng dẫn sử dụng](#hướng-dẫn-sử-dụng)
+- [AI Tutor và RAG](#ai-tutor-và-rag)
+- [Database và migrations](#database-và-migrations)
+- [Kiểm thử](#kiểm-thử)
+- [Xử lý lỗi thường gặp](#xử-lý-lỗi-thường-gặp)
+- [Quy trình làm việc nhóm và Git](#quy-trình-làm-việc-nhóm-và-git)
+- [Roadmap](#roadmap)
+
+## Trạng thái dự án
+
+MVP Foundation và Core Learning đã được nghiệm thu:
+
+- Backend: 117/117 tests PASS.
+- Frontend: 89/89 tests PASS.
+- TypeScript và Ruff quality gate: PASS.
+- Expo Doctor: 21/21 PASS; Web Export: PASS.
+- PostgreSQL chính: 17.11, pgvector 0.8.7, Alembic revision `0004_core_learning`.
+- PostgreSQL migration, API E2E và Browser E2E: PASS.
+- Authentication, ownership và cách ly dữ liệu giữa tài khoản đã được kiểm thử.
+- Quiz, Flashcard, Learning Progress và Dashboard sử dụng dữ liệu thật trên server.
+- Không còn lỗi P0/P1 đã biết trong phạm vi MVP không phụ thuộc AI.
+
+AI provider thật chưa được cấu hình hoặc nghiệm thu. Nhóm đang cân nhắc Gemini API và phương án chạy mô hình local/có thể fine-tuning. Chi tiết kiểm thử gần nhất nằm trong [VALIDATION_REPORT.md](VALIDATION_REPORT.md).
+
+## Công nghệ sử dụng
+
+| Nhóm | Công nghệ thực tế |
 |---|---|
-| Expo Universal, routing, responsive shell, giao diện tiếng Việt | Có source, cần cài npm và kiểm thử trên máy Windows |
-| Health API, API Docs | Có source |
-| Đăng ký, đăng nhập JWT access token | Có source; chưa có refresh token |
-| Môn học cá nhân | Backend CRUD; frontend xem/tạo môn |
-| Ghi chú cá nhân | Backend CRUD; frontend xem/tạo ghi chú |
-| Lưu trữ tài liệu | Backend upload/list/download/delete; frontend upload/list/open/delete |
-| Xử lý tài liệu | PDF có text và DOCX được trích xuất/chunk; PPTX vẫn lưu được nhưng chưa trích xuất |
-| Practice, Progress | UI và dữ liệu minh họa; quiz có thể làm trong phiên, **không lưu server** |
-| AI Tutor và RAG | Có embedding, exact cosine retrieval, citation, lịch sử và giao diện; cần cấu hình Gemini và lập chỉ mục |
-| Tóm tắt, giải thích | Có source; tóm tắt dài theo nhiều bước, giải thích dựa trên retrieval |
-| Fine-tuning | Không triển khai |
-| Android/iOS build kiểm chứng | **Chưa thể kiểm chứng trong môi trường tạo artifact** |
-| PostgreSQL | PostgreSQL 17 + pgvector 0.8.7, Docker Compose + Alembic |
-| GitHub Repository | Chưa tạo / chưa push; nhóm tự tạo sau khi kiểm tra |
+| Frontend | Expo SDK 57, React 19, React Native 0.86, TypeScript 6, Expo Router, React Native Web |
+| Backend | FastAPI, Uvicorn, SQLAlchemy 2, Pydantic Settings, Alembic |
+| Database | PostgreSQL 17, pgvector 0.8.7, Psycopg 3 |
+| Authentication | JWT access token với PyJWT, Argon2 password hashing, ownership theo người dùng |
+| Document Processing | `pypdf`, `python-docx`, multipart upload, chunking nội dung |
+| AI Infrastructure | Google Gen AI SDK, embeddings 768 chiều, pgvector, semantic retrieval, RAG, citation và conversation history |
+| Testing | Pytest, HTTPX/TestClient, Node.js test runner, TypeScript typecheck |
+| Dev Tools | Docker Compose, Ruff, Expo Doctor, GitHub Actions, PowerShell |
 
-## Cấu trúc
+Kiến trúc hiện tại là **modular monolith**: một ứng dụng Expo, một FastAPI service và một PostgreSQL database. Dự án chưa tách microservices.
+
+## Chức năng
+
+### 1. Authentication và User Profile — đã hoàn thành
+
+- Đăng ký, đăng nhập và lấy thông tin người dùng hiện tại.
+- Password được hash bằng Argon2; API bảo vệ bằng JWT access token.
+- Dữ liệu Courses, Notes, Documents, Quiz, Flashcard và lịch sử học được giới hạn theo owner.
+- Web lưu phiên trong `sessionStorage`; thiết bị native dùng Expo SecureStore.
+- Chưa có refresh token, email verification, password reset hoặc quản trị tài khoản production.
+- Các mục cài đặt hồ sơ như mục tiêu học tập, thông báo, theme và quyền riêng tư hiện mới là khung giao diện.
+
+### 2. Courses — đã hoàn thành
+
+- Tạo, xem, sửa và xóa môn học cá nhân.
+- Môn học có thể liên kết với ghi chú, tài liệu, quiz và bộ flashcard.
+- Người dùng không thể truy cập môn học của tài khoản khác.
+
+### 3. Notes — đã hoàn thành
+
+- Tạo, xem, sửa và xóa ghi chú.
+- Ghi chú có thể gắn với một môn học hoặc để độc lập.
+- Nội dung được lưu trên PostgreSQL theo tài khoản.
+
+### 4. Documents — nền tảng đã hoàn thành
+
+- Upload, liệt kê, tải xuống, mở và xóa tài liệu theo tài khoản.
+- Hỗ trợ định dạng `.pdf`, `.docx` và `.pptx`, giới hạn mặc định 10 MB.
+- PDF có text và DOCX được trích xuất, chia thành chunks và lưu metadata trang/vị trí khi có.
+- PDF scan chỉ chứa ảnh chưa có OCR nên có thể không trích xuất được text.
+- PPTX hiện **chỉ hỗ trợ upload/lưu trữ**, chưa extraction/chunking.
+- Có endpoint lập chỉ mục embedding thủ công; upload không tự gửi tài liệu tới AI khi `AI_AUTO_INDEX=false`.
+
+### 5. Quiz — đã hoàn thành
+
+- Tạo/sửa/xóa quiz thủ công, gắn môn học tùy chọn.
+- Thêm/sửa/xóa câu hỏi và nhiều lựa chọn, xác định một đáp án đúng.
+- Backend chấm điểm, lưu attempt, đáp án snapshot và lời giải thích.
+- Xem kết quả ngay sau khi nộp và lịch sử trong Learning Progress.
+- **Chưa có AI tự sinh quiz từ tài liệu.**
+
+### 6. Flashcard — đã hoàn thành
+
+- Tạo/sửa/xóa bộ thẻ và từng card, gắn môn học tùy chọn.
+- Lật mặt trước/mặt sau và đánh dấu thẻ đã nhớ.
+- Trạng thái học được lưu theo tài khoản và còn nguyên sau khi đăng nhập lại.
+- **Chưa có AI tự sinh flashcard từ tài liệu.**
+
+### 7. Learning Progress — đã hoàn thành
+
+- Tổng hợp số lượt làm quiz, điểm trung bình và tỷ lệ đúng.
+- Tổng hợp số flashcard đã học, đã nhớ và chưa nhớ.
+- Hiển thị tiến độ theo môn học và lịch sử quiz gần đây.
+- Dữ liệu được tính từ Quiz Attempts và Flashcard Learning State, không lưu aggregate trùng lặp.
+
+### 8. Dashboard — đã hoàn thành
+
+- Hiển thị số Courses, Documents, Quiz và Flashcard Decks của người đang đăng nhập.
+- Hiển thị môn học gần đây và liên kết nhanh tới các màn hình học tập.
+- Không sử dụng số liệu mock khi chạy ở chế độ đăng nhập thật.
+
+### 9. AI Tutor và RAG — có hạ tầng, chưa nghiệm thu provider thật
+
+- Source đã có conversation history, message, citation, document summary, indexing và semantic retrieval.
+- UI cho phép chọn phạm vi Course/Document và xem lịch sử hội thoại.
+- Khi chưa có AI key, health trả `ai_status=not_configured`; các chức năng MVP thông thường vẫn hoạt động.
+- Chất lượng câu trả lời, quota, latency và model thực tế chưa được kiểm thử với provider thật.
+
+## Kiến trúc hệ thống
+
+```mermaid
+flowchart LR
+    U[Web / Android / iOS] --> F[Expo + React Native]
+    F -->|REST + JWT| A[FastAPI modular monolith]
+    A --> P[(PostgreSQL 17)]
+    P --> V[pgvector]
+    A --> S[Local document storage]
+    A -. khi được cấu hình .-> L[AI provider]
 ```
-apps/student-app/       Expo Router, TypeScript, Web/Android/iOS
-services/api/          FastAPI, SQLAlchemy, Alembic, PostgreSQL
-docs/design/           Reference hình đã chốt, theme tokens
-docs/architecture/     ADR, kế hoạch AI tích hợp sau
-docs/development/      Hướng dẫn setup Windows và emulator
-infrastructure/        Docker Compose Postgres
-.github/               CI, PR / Issue templates
+
+- **Frontend:** điều hướng bằng Expo Router, gọi REST API và quản lý phiên người dùng.
+- **FastAPI:** xác thực, ownership, nghiệp vụ Courses/Notes/Documents/Quiz/Flashcard/Progress và orchestration AI.
+- **PostgreSQL:** lưu dữ liệu nghiệp vụ, chunks, conversations, citations và vector embeddings.
+- **Document/RAG flow:** upload → kiểm tra định dạng → lưu file → trích xuất PDF/DOCX → chunk → lập chỉ mục embedding khi người dùng yêu cầu → semantic retrieval → tạo context → AI trả lời/tóm tắt kèm nguồn.
+- **AI provider:** là thành phần tùy chọn; chưa được chọn và nghiệm thu chính thức.
+
+## Cấu trúc thư mục
+
+```text
+ai-study-assistant/
+├─ apps/student-app/             # Expo app: Web, Android, iOS
+│  ├─ app/                       # Routes/screens của Expo Router
+│  ├─ src/                       # API clients, auth, components, theme
+│  └─ tests/                     # Frontend API-client/unit tests
+├─ services/api/                 # FastAPI service
+│  ├─ app/api/                   # REST routes
+│  ├─ app/core/                  # Config, database, security
+│  ├─ app/models/                # SQLAlchemy models
+│  ├─ app/services/              # Document processing, indexing, RAG
+│  ├─ migrations/versions/       # Alembic migrations 0001–0004
+│  └─ tests/                     # Backend tests
+├─ infrastructure/               # Docker Compose PostgreSQL + pgvector
+├─ docs/                         # Architecture, design và setup Windows
+├─ .github/                      # CI workflows và templates
+├─ package.json                  # npm workspace và root scripts
+├─ CONTRIBUTING.md               # Quy trình làm việc nhóm
+└─ VALIDATION_REPORT.md          # Bằng chứng nghiệm thu gần nhất
 ```
 
-## Bắt đầu trên Windows
-Đọc kỹ **[`docs/development/WINDOWS_SETUP.md`](docs/development/WINDOWS_SETUP.md)**. Đây là file hướng dẫn từng lệnh cần chạy.
+## Yêu cầu môi trường
 
-Tóm tắt:
+Dành cho Windows 10/11:
+
+- Git.
+- Node.js **22.13+** và npm.
+- Python **3.12**.
+- Docker Desktop với Linux containers/WSL2.
+- VS Code (tùy chọn).
+- Android Studio + Android SDK/Emulator nếu kiểm thử Android.
+
+Kiểm tra nhanh:
+
 ```powershell
-# Terminal 1: database
-docker compose -f infrastructure/docker-compose.yml up -d
+git --version
+node --version
+npm --version
+py -3.12 --version
+docker info
+```
 
-# Terminal 2: backend, sau khi tạo .venv, cài requirements và copy .env
-cd services/api
-alembic upgrade head
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+Windows không có iOS Simulator native. Kiểm thử iOS cần thiết bị thật/bản build phù hợp hoặc máy Mac.
 
-# Terminal 3: frontend ở root
+## Cài đặt từ đầu trên Windows
+
+### 1. Clone repository
+
+```powershell
+git clone https://github.com/dungnguyen052/ai-study-assistant.git
+cd ai-study-assistant
+git switch feature/huy-foundation
+```
+
+Khi nhánh đã được merge, dùng nhánh ổn định do nhóm công bố thay vì lệnh `git switch` trên.
+
+### 2. Cài dependencies frontend
+
+Chạy tại thư mục root:
+
+```powershell
 npm install
+```
+
+### 3. Tạo Python virtual environment và cài backend
+
+```powershell
+cd services/api
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+```
+
+`requirements-dev.txt` đã bao gồm dependencies runtime và công cụ test/lint.
+
+### 4. Tạo file cấu hình mà không ghi đè file hiện có
+
+Trong `services/api`:
+
+```powershell
+if (-not (Test-Path .env)) {
+    Copy-Item .env.example .env
+} else {
+    Write-Host 'services/api/.env đã tồn tại; không ghi đè.'
+}
+```
+
+Mở `services/api/.env` và thay `JWT_SECRET` placeholder bằng chuỗi ngẫu nhiên dài. Không commit file này. `GEMINI_API_KEY` có thể để trống khi chạy MVP cơ bản.
+
+Tạo cấu hình frontend từ thư mục root:
+
+```powershell
+cd ../..
+if (-not (Test-Path apps/student-app/.env)) {
+    Copy-Item apps/student-app/.env.example apps/student-app/.env
+} else {
+    Write-Host 'apps/student-app/.env đã tồn tại; không ghi đè.'
+}
+```
+
+Web mặc định dùng `EXPO_PUBLIC_API_URL=http://localhost:8000/api/v1`. Đây là URL công khai cho client, không đặt secrets trong biến `EXPO_PUBLIC_*`.
+
+### 5. Chuẩn bị external Docker volume
+
+Compose dùng external volume `infrastructure_study_db_pgvector_v2`, vì vậy Docker **không tự tạo volume này**.
+
+Kiểm tra trước:
+
+```powershell
+docker volume inspect infrastructure_study_db_pgvector_v2
+```
+
+Chỉ trên máy mới, khi lệnh trên báo volume chưa tồn tại:
+
+```powershell
+docker volume create infrastructure_study_db_pgvector_v2
+```
+
+Nếu máy đã có database/dữ liệu, không xóa, reset hoặc tạo volume thay thế. Xác minh đúng volume và backup trước khi nâng cấp.
+
+### 6. Khởi động PostgreSQL
+
+Tại thư mục root:
+
+```powershell
+docker compose -f infrastructure/docker-compose.yml up -d db
+docker compose -f infrastructure/docker-compose.yml ps
+```
+
+PostgreSQL được publish tại `127.0.0.1:15432`. Chờ trạng thái database chuyển sang `healthy` trước khi chạy migration/backend.
+
+### 7. Chạy migrations
+
+```powershell
+cd services/api
+.\.venv\Scripts\python.exe -m alembic current
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m alembic current
+```
+
+Máy mới sẽ tạo schema tới revision hiện tại `0004_core_learning`. Với database đã có dữ liệu, phải backup và review migration trước; không reset database để xử lý lỗi migration.
+
+### 8. Khởi động FastAPI
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+Kiểm tra:
+
+- Health: <http://localhost:8000/api/v1/health>
+- Swagger/OpenAPI: <http://localhost:8000/docs>
+
+Khi chưa cấu hình AI, health vẫn phải trả `status=ok` và `ai_status=not_configured`.
+
+### 9. Khởi động Expo Web
+
+Mở terminal PowerShell khác tại thư mục root:
+
+```powershell
 npm run web
 ```
 
-## API docs
-Khi API chạy: `http://localhost:8000/docs`. Hợp đồng OpenAPI sinh tự động từ FastAPI.
+Mở URL Expo hiển thị, thường là <http://localhost:8081>.
 
-PostgreSQL trong Docker được công bố tại `127.0.0.1:15432`; Backend và Alembic dùng địa chỉ IPv4 này theo mặc định để tránh `localhost` phân giải sang IPv6 trên Windows. Có thể ghi đè bằng `DATABASE_URL` trong môi trường phát triển.
+### 10. Android Emulator
 
-Database Giai đoạn 2 hiện dùng image `pgvector/pgvector:0.8.7-pg17-bookworm`, volume ngoài Compose `infrastructure_study_db_pgvector_v2` và Alembic revision `0003_phase2_ai`. Volume Giai đoạn 1 `infrastructure_study_db_data` được giữ nguyên để rollback có kiểm soát.
+Mở Emulator trước, đổi `EXPO_PUBLIC_API_URL` trong `apps/student-app/.env` thành:
 
-## Cấu hình AI
-
-API key chỉ được đặt ở môi trường Backend. Không dùng biến `EXPO_PUBLIC_*` cho secrets.
-
-| Biến | Mặc định | Ý nghĩa |
-|---|---|---|
-| `GEMINI_API_KEY` | Không có | Khi chưa đặt, API AI trả về trạng thái chưa cấu hình |
-| `EMBEDDING_MODEL` | `gemini-embedding-2` | Model tạo embedding |
-| `EMBEDDING_DIMENSIONS` | `768` | Phải khớp migration `vector(768)`; đổi giá trị cần migration và reindex |
-| `LLM_MODEL` | `gemini-3.5-flash-lite` | Model trả lời/tóm tắt; có thể ghi đè nếu tài khoản dùng model khác |
-| `AI_AUTO_INDEX` | `false` | `false` bảo đảm upload không tự gửi nội dung ra Gemini; người dùng lập chỉ mục thủ công |
-| `AI_CONNECTION_VERIFIED` | `false` | Chỉ đặt `true` sau khi đã chủ động kiểm thử Gemini thật thành công |
-| `AI_REQUEST_TIMEOUT_SECONDS` | `45` | Timeout mỗi request; SDK retry tối đa 3 lần cho 408/429/5xx với backoff hữu hạn |
-| `RAG_TOP_K` | `6` | Số chunks tối đa đưa vào context |
-| `RAG_MIN_SIMILARITY` | `0.45` | Ngưỡng cosine ban đầu, cần hiệu chỉnh bằng dữ liệu mẫu |
-
-Health API trả `ai_status=not_configured` khi chưa có key, `configured_not_verified` khi key đã được nạp, và `verified` chỉ khi operator đặt `AI_CONNECTION_VERIFIED=true` sau kiểm thử thật thành công. Không đặt cờ này chỉ vì key tồn tại.
-
-Để tự cấu hình Gemini, copy `services/api/.env.example` thành `services/api/.env`, thay `JWT_SECRET` bằng giá trị riêng và đặt `GEMINI_API_KEY`. Không commit `.env`, không đặt key trong biến `EXPO_PUBLIC_*`, giữ `AI_AUTO_INDEX=false` và `AI_CONNECTION_VERIFIED=false` cho đến khi hoàn tất kiểm thử thật.
-
-Sau khi cấu hình key, mở trang Tài liệu và chọn **Lập chỉ mục AI**. Thao tác này gửi nội dung chunks tới Gemini. Không bật `AI_AUTO_INDEX=true` nếu người dùng chưa đồng ý luồng dữ liệu này.
-
-## Nâng cấp PostgreSQL an toàn
-
-Docker image Giai đoạn 2 giữ nguyên PostgreSQL major 17 nhưng đổi từ Alpine sang image pgvector dựa trên Debian. Migration không được tự động chạy khi container khởi động.
-
-Không đổi image trực tiếp trên volume Giai đoạn 1. Quy trình an toàn là tạo logical backup, restore và chạy migration trên container riêng trước; chỉ cutover database chính sau khi có phê duyệt:
-
-```powershell
-# Chọn tên duy nhất và thư mục bảo mật ngoài repository.
-$backupName = 'study_db_before_phase2.dump'
-$backupPath = "D:\secure-backups\$backupName"
-
-# Tạo custom-format dump bên trong container rồi sao chép nhị phân ra host.
-docker exec infrastructure-db-1 pg_dump -U study -d study_db -Fc -f "/tmp/$backupName"
-docker cp "infrastructure-db-1:/tmp/$backupName" $backupPath
-Get-Item -LiteralPath $backupPath
-Get-FileHash -Algorithm SHA256 -LiteralPath $backupPath
-
-# Restore vào PostgreSQL 17 + pgvector riêng, so sánh revision/schema/count,
-# rồi chạy migration bằng DATABASE_URL trỏ tới bản sao đó.
-# Không chạy `docker compose up -d db` hoặc Alembic trên cổng 15432 trong bước xác minh.
+```dotenv
+EXPO_PUBLIC_API_URL=http://10.0.2.2:8000/api/v1
 ```
 
-Không xóa/reset volume và không dùng lại volume Giai đoạn 1 cho container thử nghiệm. Sau khi backup, xác minh checksum/archive, số lượng bản ghi, khóa ngoại và Alembic revision trên bản restore. Với rollback, dùng `alembic downgrade 0002_document_chunks` **chỉ trên bản sao**; thao tác này xóa dữ liệu AI mới nhưng giữ schema Giai đoạn 1. Việc thay container/image chính và chạy `0003_phase2_ai` trên database chính là bước cutover riêng, cần phê duyệt trước.
-
-### Rollback sau cutover
-
-Volume cũ hiện vẫn là `infrastructure_study_db_data` với image tương thích `postgres:17-alpine`. Trước rollback phải dừng Backend và mọi writer. Nếu database mới đã nhận dữ liệu mới, tạo backup mới và đối soát dữ liệu trước; không tự bỏ dữ liệu phát sinh.
-
-Quy trình khẩn cấp khi chưa có ghi mới sau cutover:
+Sau đó khởi động lại Metro:
 
 ```powershell
-docker compose -f infrastructure/docker-compose.yml stop db
-docker rm infrastructure-db-1
-docker run -d --name infrastructure-db-1 --restart unless-stopped `
-  -e POSTGRES_USER=study -e POSTGRES_PASSWORD=study_local_only -e POSTGRES_DB=study_db `
-  -p 127.0.0.1:15432:5432 `
-  -v infrastructure_study_db_data:/var/lib/postgresql/data `
-  --health-cmd "pg_isready -U study -d study_db" --health-interval 5s --health-timeout 5s --health-retries 10 `
-  postgres:17-alpine
+npm run android
 ```
 
-Sau rollback, xác minh health, revision `0002_document_chunks`, counts/integrity và Backend API. Để trở lại quản lý bằng Compose lâu dài, review và đổi lại image/volume trong `infrastructure/docker-compose.yml`; không dùng `down -v` hoặc xóa bất kỳ volume nào.
+Điện thoại thật phải dùng IP LAN của máy chạy Backend và cấu hình firewall phù hợp; không dùng `localhost` của điện thoại.
 
-## UI và demo data
-Mở ứng dụng lần đầu sẽ hiển thị dữ liệu mẫu để kiểm tra phong cách mà không cần đăng nhập. Các màn hình có nhãn `Bản xem trước`, `Dữ liệu minh họa`. Khi đăng nhập bằng API thật, Courses, Notes, Documents gọi dữ liệu cá nhân từ server.
+Xem thêm [hướng dẫn Windows chi tiết](docs/development/WINDOWS_SETUP.md).
 
-## Bảo mật trước khi phát hành
-- Thay `JWT_SECRET`, tắt demo mode cho sản phẩm thương mại, thêm refresh token/session management và lưu trữ phiên bảo mật.
-- Không dùng local uploads ở production; dùng object storage, kiểm tra file và virus scanner.
-- Thêm rate limiting, password reset, email verification, CORS production, CSRF nếu dùng cookie, logging/monitoring và backup.
-- Không dùng dữ liệu người dùng để fine-tune khi chưa có cơ sở pháp lý/quyền riêng tư phù hợp.
+## Hướng dẫn sử dụng
 
-## Tổ chức nhóm
-Xem [`CONTRIBUTING.md`](CONTRIBUTING.md) và [`GITHUB_FIRST_PUSH.md`](docs/development/GITHUB_FIRST_PUSH.md). Chỉ merge vào `main` qua PR và review. Cấu trúc được cố ý giữ đơn giản, không tạo microservice và AI framework sớm.
+1. Mở ứng dụng và chọn **Đăng nhập / tạo tài khoản**.
+2. Chuyển sang **Đăng ký**, nhập email, tên và mật khẩu; sau đó đăng nhập.
+3. Vào **Môn học**, chọn **+ Thêm môn học**, nhập thông tin và lưu.
+4. Vào **Ghi chú**, tạo ghi chú mới; chọn môn học nếu muốn liên kết.
+5. Vào **Tài liệu**, chọn file PDF/DOCX/PPTX, chọn môn học và upload. Dùng chức năng mở/tải xuống/xóa theo nhu cầu.
+6. Vào **Luyện tập**, chọn **Tạo quiz**, mở quiz và chọn **Thêm câu hỏi**. Nhập các đáp án và đánh dấu đáp án đúng.
+7. Chọn đáp án cho từng câu, nhấn **Nộp bài**, xem điểm, đáp án đúng và lời giải thích.
+8. Vào **Flashcard**, chọn **Tạo bộ thẻ**, mở bộ thẻ và chọn **Thêm thẻ** để nhập mặt trước/mặt sau.
+9. Chọn **Lật thẻ**, sau đó **Đánh dấu đã nhớ** hoặc thay đổi trạng thái khi cần.
+10. Vào **Tiến độ** để xem thống kê quiz, flashcard và tiến độ theo môn học.
+11. Về **Trang chủ** để xem Dashboard và các số liệu tổng quan.
+12. Vào **Hồ sơ**, chọn **Đăng xuất**, đăng nhập lại và kiểm tra dữ liệu vẫn được lưu.
 
-## Hướng phát triển tiếp theo
-1. Nhóm chạy và kiểm chứng environment Windows/Android.
-2. Khóa CI + bổ sung file lock dependency và ghi nhận output test.
-3. Hoàn thiện CRUD/edit thật cho Notes, course-link Documents, document viewer.
-4. Hoàn thiện bảo mật và UX.
-5. Hiệu chỉnh retrieval threshold bằng bộ câu hỏi Việt–Anh và theo dõi quota/chi phí Gemini.
+Chế độ xem trước khi chưa đăng nhập chỉ minh họa giao diện. Dữ liệu học tập thật chỉ được tải và lưu sau khi đăng nhập.
+
+## AI Tutor và RAG
+
+Hạ tầng hiện có hỗ trợ:
+
+- Trích xuất và chunk tài liệu PDF/DOCX.
+- Tạo embedding cho từng chunk.
+- Lưu vector trong pgvector.
+- Semantic retrieval theo Course hoặc Document.
+- Tạo context RAG có metadata nguồn/trang.
+- Lưu conversation history, messages và citations.
+- Hỏi đáp, giải thích và tóm tắt theo source scope trong code hiện tại.
+
+Trạng thái quan trọng:
+
+- Provider thật chưa được cấu hình hoặc kiểm thử trong nghiệm thu MVP.
+- Không cần Gemini API key để dùng Authentication, Courses, Notes, Documents, Quiz, Flashcard, Progress và Dashboard.
+- `AI_AUTO_INDEX=false` là mặc định; upload không tự động gửi nội dung tài liệu tới provider.
+- Nếu sau này dùng Gemini và người dùng chọn **Lập chỉ mục AI**, nội dung chunks có thể được gửi tới dịch vụ bên ngoài để tạo embedding.
+- Chỉ đặt `AI_CONNECTION_VERIFIED=true` sau khi nhóm đã kiểm thử kết nối thật.
+- Không đưa API key vào frontend hoặc biến `EXPO_PUBLIC_*`.
+
+Nhóm sẽ quyết định giữa Gemini API và mô hình local/fine-tuned sau khi đánh giá chi phí, quyền riêng tư, chất lượng và khả năng vận hành.
+
+## Database và migrations
+
+- Database: PostgreSQL 17 + pgvector 0.8.7.
+- Migration tool: Alembic.
+- Revision source hiện tại: `0004_core_learning`.
+- Migrations không tự chạy khi container khởi động.
+
+Kiểm tra và nâng cấp:
+
+```powershell
+cd services/api
+.\.venv\Scripts\python.exe -m alembic current
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m alembic current
+```
+
+### Máy mới
+
+Tạo external volume trước, khởi động PostgreSQL rỗng rồi chạy `alembic upgrade head`.
+
+### Máy đã có dữ liệu
+
+1. Xác nhận đúng container, database và volume.
+2. Dừng các writer trong maintenance window.
+3. Tạo backup PostgreSQL custom-format ở ngoài repository và xác minh archive/checksum.
+4. Chạy `alembic current`, review migration cần áp dụng, rồi mới chạy upgrade.
+5. So sánh revision, schema và counts trước/sau; chạy smoke test API.
+
+Không dùng downgrade/reset/xóa volume như cách xử lý lỗi thông thường. Nếu migration thất bại, dừng writer, ghi nhận revision và nhờ người phụ trách database đánh giá trước khi restore hoặc sửa tiếp.
+
+## Kiểm thử
+
+Không cần AI key hoặc dữ liệu người dùng thật để chạy các test hiện tại.
+
+### Backend
+
+```powershell
+cd services/api
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m ruff check app tests --select E4,E7,E9,F
+.\.venv\Scripts\python.exe -m compileall -q app
+```
+
+### Frontend
+
+Chạy tại root:
+
+```powershell
+npm test
+npm run typecheck
+npm run doctor
+```
+
+### Web Export
+
+```powershell
+cd apps/student-app
+npx expo export --platform web --output-dir dist
+```
+
+Kết quả nghiệm thu gần nhất:
+
+- Backend: 117/117 tests PASS.
+- Frontend: 89/89 tests PASS.
+- TypeScript, Ruff và Python compile: PASS.
+- Expo Doctor: 21/21 PASS.
+- Web Export, PostgreSQL migration, API E2E và Browser E2E: PASS.
+- Android/iOS runtime trên thiết bị/emulator và AI provider thật: **chưa được nghiệm thu**.
+
+## Xử lý lỗi thường gặp
+
+### Docker Desktop chưa chạy
+
+Mở Docker Desktop, chờ Engine hoạt động rồi chạy `docker info` và `docker ps`.
+
+### External volume chưa tồn tại
+
+Chỉ trên máy mới, chạy:
+
+```powershell
+docker volume create infrastructure_study_db_pgvector_v2
+```
+
+Không tạo volume mới nếu máy đã có dữ liệu nhưng đang dùng sai Docker context hoặc Docker Desktop chưa khởi động.
+
+### PostgreSQL connection refused
+
+- Kiểm tra `docker compose -f infrastructure/docker-compose.yml ps`.
+- Chờ healthcheck hoàn tất.
+- Xác nhận Backend dùng host `127.0.0.1`, port `15432`.
+- Kiểm tra cổng không bị ứng dụng khác chiếm.
+
+### Database chưa được migrate
+
+```powershell
+cd services/api
+.\.venv\Scripts\python.exe -m alembic current
+.\.venv\Scripts\python.exe -m alembic upgrade head
+```
+
+Backup trước nếu database đã có dữ liệu.
+
+### JWT secret chưa cấu hình
+
+Tạo `services/api/.env` từ file mẫu nếu chưa có và thay `JWT_SECRET` placeholder. Production mode từ chối secret mặc định.
+
+### Backend không khởi động
+
+- Đảm bảo đang dùng Python 3.12 và đúng `.venv`.
+- Cài `requirements-dev.txt`.
+- Kiểm tra PostgreSQL healthy và migration hiện tại.
+- Xem lỗi đầu tiên trong terminal thay vì xóa database/cache.
+
+### Frontend không kết nối API
+
+- Web: dùng `http://localhost:8000/api/v1`.
+- Android Emulator: dùng `http://10.0.2.2:8000/api/v1`.
+- Điện thoại thật: dùng IP LAN của máy chạy API.
+- Khởi động lại Metro sau khi đổi `.env`.
+
+### CORS
+
+Thêm đúng origin của Expo Web vào `CORS_ORIGINS` ở Backend rồi khởi động lại API. Backend hiện hỗ trợ `GET`, `POST`, `PUT`, `PATCH` và `DELETE`.
+
+### AI chưa cấu hình
+
+`ai_status=not_configured` là trạng thái hợp lệ. MVP cơ bản vẫn hoạt động; không cần thêm key nếu chưa kiểm thử provider.
+
+### PDF scan không có text
+
+Project chưa có OCR. Hãy dùng PDF có text layer hoặc chuyển nội dung sang DOCX/PDF có thể chọn text.
+
+### PPTX không được extraction
+
+PPTX chỉ được upload/lưu trữ ở phiên bản hiện tại. Đây là giới hạn đã biết, không phải lỗi migration.
+
+## Quy trình làm việc nhóm và Git
+
+Nhánh làm việc hiện tại: `feature/huy-foundation`.
+
+Quy trình khuyến nghị:
+
+1. Tạo/chọn Issue và xác định phạm vi.
+2. Làm việc trên feature branch, không push trực tiếp vào `main`.
+3. Chạy test/typecheck liên quan.
+4. Kiểm tra `git status` và `git diff --check`.
+5. Chỉ `git add` các file thuộc phạm vi.
+6. Commit theo dạng `feat(scope): ...`, `fix(scope): ...`, `test(scope): ...` hoặc `docs: ...`.
+7. Push branch và mở Pull Request để thành viên khác review.
+
+Không commit:
+
+- `.env`, API keys, tokens hoặc credentials.
+- Database dumps/backups và database files.
+- Uploads/tài liệu người dùng.
+- Model weights hoặc dữ liệu training không được phê duyệt.
+- Cache, build artifacts và logs.
+
+Xem quy trình chi tiết tại [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Roadmap
+
+### Hoàn thành
+
+- Foundation: authentication, Courses, Notes và Documents.
+- Document processing cho PDF/DOCX và hạ tầng pgvector/RAG.
+- Core Learning: Quiz, Flashcard, Progress và Dashboard.
+- Migration `0004_core_learning` trên database chính.
+- Backend/Frontend/PostgreSQL/API/Browser MVP verification.
+
+### Tiếp theo
+
+- Quyết định Gemini API hoặc mô hình local/fine-tuned.
+- Tích hợp provider thật và đánh giá chất lượng, quota, latency, chi phí và quyền riêng tư.
+- Xây dựng AI generation cho Quiz/Flashcard nếu được phê duyệt.
+- Hoàn thiện UI/UX sau khi luồng AI ổn định.
+- Kiểm thử runtime Android/iOS và nghiệm thu sản phẩm cuối.
+
+---
+
+Tài liệu bổ sung:
+
+- [Windows Setup](docs/development/WINDOWS_SETUP.md)
+- [Contribution Guide](CONTRIBUTING.md)
+- [Validation Report](VALIDATION_REPORT.md)
+- [Architecture Decisions](docs/architecture/)

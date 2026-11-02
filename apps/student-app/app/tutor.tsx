@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { Shell } from "../src/components/shell";
 import { Action, Card, Field, Heading, Label, Pill } from "../src/components/ui";
@@ -22,70 +22,90 @@ export default function Tutor() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const sessionVersion = useRef(0);
 
-  async function load() {
-    if (!token) return;
+  function isCurrent(version: number, accessToken: string) {
+    return sessionVersion.current === version && token === accessToken && !demo;
+  }
+
+  async function load(accessToken: string, version: number, signal: AbortSignal) {
     setBusy("load"); setError("");
     try {
       const [courseList, documentList, conversationList] = await Promise.all([
-        courseApi.list(token), documentApi.list(token), aiApi.list(token),
+        courseApi.list(accessToken, signal), documentApi.list(accessToken, undefined, signal), aiApi.list(accessToken, signal),
       ]);
+      if (!isCurrent(version, accessToken)) return;
       setCourses(courseList); setDocuments(documentList); setConversations(conversationList);
-    } catch (err) { setError(aiErrorMessage(err)); }
-    finally { setBusy(""); }
+    } catch (err) { if (isCurrent(version, accessToken) && (err as Error).name !== "AbortError") setError(aiErrorMessage(err)); }
+    finally { if (isCurrent(version, accessToken)) setBusy(""); }
   }
 
-  useEffect(() => { if (!demo) void load(); }, [demo, token]);
+  useEffect(() => {
+    const version = ++sessionVersion.current;
+    const controller = new AbortController();
+    setCourses([]); setDocuments([]); setConversations([]); setActive(null);
+    setScopeCourse(null); setScopeDocument(null); setQuestion(""); setSummary(null); setError(""); setBusy("");
+    if (!demo && token) void load(token, version, controller.signal);
+    return () => { sessionVersion.current++; controller.abort(); };
+  }, [demo, token]);
 
   async function openConversation(item: Conversation) {
     if (!token) return;
+    const accessToken = token; const version = sessionVersion.current;
     setBusy("open"); setError(""); setSummary(null);
-    try { setActive(await aiApi.get(item.id, token)); }
-    catch (err) { setError(aiErrorMessage(err)); }
-    finally { setBusy(""); }
+    try { const result = await aiApi.get(item.id, accessToken); if (isCurrent(version, accessToken)) setActive(result); }
+    catch (err) { if (isCurrent(version, accessToken)) setError(aiErrorMessage(err)); }
+    finally { if (isCurrent(version, accessToken)) setBusy(""); }
   }
 
   async function createConversation() {
     if (!token) return;
+    const accessToken = token; const version = sessionVersion.current;
     setBusy("create"); setError(""); setSummary(null);
     try {
       const created = await aiApi.create({
         title: scopeDocument ? "Hỏi đáp tài liệu" : scopeCourse ? "Hỏi đáp môn học" : "Hỏi đáp tài liệu của tôi",
         ...(scopeDocument ? { document_id: scopeDocument } : scopeCourse ? { course_id: scopeCourse } : {}),
-      }, token);
+      }, accessToken);
+      if (!isCurrent(version, accessToken)) return;
       setConversations((old) => [created, ...old]); setActive(created);
-    } catch (err) { setError(aiErrorMessage(err)); }
-    finally { setBusy(""); }
+    } catch (err) { if (isCurrent(version, accessToken)) setError(aiErrorMessage(err)); }
+    finally { if (isCurrent(version, accessToken)) setBusy(""); }
   }
 
   async function send() {
     if (!token || !active || !question.trim()) return;
+    const accessToken = token; const version = sessionVersion.current; const conversationId = active.id;
     const content = question.trim();
     setBusy("send"); setError(""); setQuestion("");
     try {
-      await aiApi.send(active.id, content, mode, token);
-      setActive(await aiApi.get(active.id, token));
-      setConversations(await aiApi.list(token));
-    } catch (err) { setQuestion(content); setError(aiErrorMessage(err)); }
-    finally { setBusy(""); }
+      await aiApi.send(conversationId, content, mode, accessToken);
+      const [conversation, list] = await Promise.all([aiApi.get(conversationId, accessToken), aiApi.list(accessToken)]);
+      if (!isCurrent(version, accessToken)) return;
+      setActive(conversation); setConversations(list);
+    } catch (err) { if (isCurrent(version, accessToken)) { setQuestion(content); setError(aiErrorMessage(err)); } }
+    finally { if (isCurrent(version, accessToken)) setBusy(""); }
   }
 
   async function summarize() {
     if (!token || !scopeDocument) return;
+    const accessToken = token; const version = sessionVersion.current; const documentId = scopeDocument;
     setBusy("summary"); setError(""); setSummary(null);
-    try { setSummary(await aiApi.summarize(scopeDocument, token)); }
-    catch (err) { setError(aiErrorMessage(err)); }
-    finally { setBusy(""); }
+    try { const result = await aiApi.summarize(documentId, accessToken); if (isCurrent(version, accessToken)) setSummary(result); }
+    catch (err) { if (isCurrent(version, accessToken)) setError(aiErrorMessage(err)); }
+    finally { if (isCurrent(version, accessToken)) setBusy(""); }
   }
 
   async function removeConversation() {
     if (!token || !active) return;
+    const accessToken = token; const version = sessionVersion.current; const conversationId = active.id;
     setBusy("delete"); setError("");
     try {
-      await aiApi.remove(active.id, token);
-      setConversations((old) => old.filter((item) => item.id !== active.id)); setActive(null);
-    } catch (err) { setError(aiErrorMessage(err)); }
-    finally { setBusy(""); }
+      await aiApi.remove(conversationId, accessToken);
+      if (!isCurrent(version, accessToken)) return;
+      setConversations((old) => old.filter((item) => item.id !== conversationId)); setActive(null);
+    } catch (err) { if (isCurrent(version, accessToken)) setError(aiErrorMessage(err)); }
+    finally { if (isCurrent(version, accessToken)) setBusy(""); }
   }
 
   if (demo) return <Shell><Heading sub="Đăng nhập để hỏi đáp trên tài liệu riêng của bạn.">Trợ lý học tập ✧</Heading><Card tint={C.lavender}><Text style={{ color: C.ink, lineHeight: 22 }}>AI Tutor sử dụng các đoạn tài liệu đã lập chỉ mục, trả lời kèm nguồn và lưu lịch sử theo tài khoản.</Text></Card></Shell>;

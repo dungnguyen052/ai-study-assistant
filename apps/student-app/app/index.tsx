@@ -7,17 +7,29 @@ import { C } from "../src/theme/tokens";
 import { sampleCourses } from "../src/data/demo";
 import { useAuth } from "../src/lib/auth";
 import { request, type Course } from "../src/lib/api";
+import { learningApi, type DashboardData } from "../src/lib/learning";
 
 export default function Home() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const { demo, user, token } = useAuth();
   const [liveCourses, setLiveCourses] = useState<Course[]>([]);
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
   useEffect(() => {
-    if (token)
-      request<Course[]>("/courses", token)
-        .then(setLiveCourses)
-        .catch(() => setLiveCourses([]));
+    const controller = new AbortController();
+    setLiveCourses([]); setDashboard(null); setLoadError("");
+    if (token) {
+      setLoading(true);
+      Promise.all([
+        request<Course[]>("/courses", token, { signal: controller.signal }),
+        learningApi.dashboard(token, controller.signal),
+      ]).then(([courses, data]) => { setLiveCourses(courses); setDashboard(data); })
+        .catch((error) => { if ((error as Error).name !== "AbortError") setLoadError((error as Error).message); })
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }
+    return () => controller.abort();
   }, [token]);
   const shownCourses = demo
     ? sampleCourses
@@ -93,6 +105,14 @@ export default function Home() {
         </Card>
       </View>
       <Heading sub="Bạn muốn bắt đầu từ đâu?">Cùng bắt đầu nhé ✨</Heading>
+      {!demo && loading && <Text style={{ color: C.muted, marginBottom: 12 }}>Đang tải dữ liệu...</Text>}
+      {!demo && !!loadError && <Card style={{ marginBottom: 12 }}><Text accessibilityRole="alert" style={{ color: C.danger }}>{loadError}</Text></Card>}
+      {!demo && dashboard && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 18 }}>
+        <Pill tint={C.softMint}>{dashboard.counts.courses} môn học</Pill>
+        <Pill tint={C.softMint}>{dashboard.counts.documents} tài liệu</Pill>
+        <Pill tint={C.softMint}>{dashboard.counts.quizzes} quiz</Pill>
+        <Pill tint={C.softMint}>{dashboard.counts.flashcard_decks} bộ thẻ</Pill>
+      </View>}
       <View
         style={{
           flexDirection: "row",
@@ -129,6 +149,20 @@ export default function Home() {
             bg: "#FFF1C8",
             icon: "✎",
             path: "/notes",
+          },
+          {
+            title: "Flashcard",
+            desc: "Học và đánh dấu đã nhớ",
+            bg: "#E7E3FF",
+            icon: "▢",
+            path: "/flashcards",
+          },
+          {
+            title: "Tiến độ",
+            desc: "Dữ liệu học tập thực tế",
+            bg: "#E5F3E9",
+            icon: "▥",
+            path: "/progress",
           },
         ].map((a) => (
           <Pressable

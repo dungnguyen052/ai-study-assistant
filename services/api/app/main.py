@@ -4,7 +4,7 @@ from app.api.routes import router
 from app.core.config import get_settings
 
 app = FastAPI(title='AI Study Assistant API', version='0.2.0', description='Personal study workspace with source-grounded AI features.')
-app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_allowed, allow_credentials=True, allow_methods=['GET', 'POST', 'PATCH', 'DELETE'], allow_headers=['Authorization', 'Content-Type'])
+app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_allowed, allow_credentials=True, allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allow_headers=['Authorization', 'Content-Type'])
 app.include_router(router, prefix='/api/v1')
 
 

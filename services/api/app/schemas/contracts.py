@@ -1,11 +1,11 @@
 from datetime import datetime
 from typing import Annotated, Literal
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator, model_validator
 
 
 class UserCreate(BaseModel):
     email: EmailStr
-    full_name: str = Field(min_length=2, max_length=120)
+    full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
     password: str = Field(min_length=8, max_length=128)
 
 
@@ -170,3 +170,157 @@ class SummaryRead(BaseModel):
     content: str
     model: str
     citations: list[CitationRead]
+
+
+LearningTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+LearningText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
+
+
+class QuizCreate(BaseModel):
+    title: LearningTitle
+    description: str = Field(default='', max_length=5000)
+    course_id: str | None = None
+
+
+class QuizUpdate(BaseModel):
+    title: LearningTitle | None = None
+    description: str | None = Field(default=None, max_length=5000)
+    course_id: str | None = None
+
+
+class QuizRead(BaseModel):
+    id: str
+    title: str
+    description: str
+    course_id: str | None
+    source_type: str
+    question_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class QuizChoiceInput(BaseModel):
+    content: LearningText
+    is_correct: bool = False
+
+
+class QuizChoiceRead(BaseModel):
+    id: str
+    content: str
+    is_correct: bool
+    position: int
+
+
+class QuizQuestionCreate(BaseModel):
+    prompt: LearningText
+    explanation: str = Field(default='', max_length=10000)
+    choices: list[QuizChoiceInput] = Field(min_length=2, max_length=8)
+
+    @model_validator(mode='after')
+    def exactly_one_correct_choice(self):
+        if sum(choice.is_correct for choice in self.choices) != 1:
+            raise ValueError('Mỗi câu hỏi phải có đúng một đáp án đúng')
+        return self
+
+
+class QuizQuestionUpdate(QuizQuestionCreate):
+    pass
+
+
+class QuizQuestionRead(BaseModel):
+    id: str
+    prompt: str
+    explanation: str
+    position: int
+    choices: list[QuizChoiceRead]
+
+
+class QuizDetail(QuizRead):
+    questions: list[QuizQuestionRead]
+
+
+class QuizAnswerSubmit(BaseModel):
+    question_id: str
+    choice_id: str
+
+
+class QuizAttemptSubmit(BaseModel):
+    answers: list[QuizAnswerSubmit] = Field(default_factory=list)
+
+    @model_validator(mode='after')
+    def unique_questions(self):
+        question_ids = [answer.question_id for answer in self.answers]
+        if len(question_ids) != len(set(question_ids)):
+            raise ValueError('Mỗi câu hỏi chỉ được trả lời một lần')
+        return self
+
+
+class QuizAttemptAnswerRead(BaseModel):
+    question_id: str
+    selected_choice_id: str | None
+    is_correct: bool
+    prompt: str
+    selected_answer: str | None
+    correct_answer: str
+    explanation: str
+
+
+class QuizAttemptRead(BaseModel):
+    id: str
+    quiz_id: str
+    course_id: str | None
+    correct_count: int
+    total_questions: int
+    score_percent: float
+    submitted_at: datetime
+    answers: list[QuizAttemptAnswerRead]
+
+
+class FlashcardDeckCreate(BaseModel):
+    title: LearningTitle
+    description: str = Field(default='', max_length=5000)
+    course_id: str | None = None
+
+
+class FlashcardDeckUpdate(BaseModel):
+    title: LearningTitle | None = None
+    description: str | None = Field(default=None, max_length=5000)
+    course_id: str | None = None
+
+
+class FlashcardDeckRead(BaseModel):
+    id: str
+    title: str
+    description: str
+    course_id: str | None
+    source_type: str
+    card_count: int
+    remembered_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class FlashcardCreate(BaseModel):
+    front: LearningText
+    back: LearningText
+
+
+class FlashcardUpdate(FlashcardCreate):
+    pass
+
+
+class FlashcardRead(BaseModel):
+    id: str
+    front: str
+    back: str
+    position: int
+    remembered: bool
+    reviewed_at: datetime | None
+
+
+class FlashcardDeckDetail(FlashcardDeckRead):
+    cards: list[FlashcardRead]
+
+
+class FlashcardStateUpdate(BaseModel):
+    remembered: bool
