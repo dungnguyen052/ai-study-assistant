@@ -5,7 +5,8 @@
 - Mỗi task có GitHub Issue, người phụ trách và tiêu chí nghiệm thu.
 - Mỗi branch chỉ làm một vấn đề: `feat/courses-ui`, `fix/upload-limit`, `docs/windows-setup`.
 - Mọi thay đổi thông qua Pull Request, một người khác review, CI đạt rồi mới merge.
-- Không tự mở rộng sang nghiệp vụ giảng viên. Không đưa mã AI vào trước khi nền tảng được chốt.
+- Không tự mở rộng sang nghiệp vụ giảng viên.
+- Nhánh phần AI đặt tên `feat/ai-<việc>` và làm theo [AI_ROADMAP.md](AI_ROADMAP.md). Không commit model weights, checkpoint, dataset training hoặc API key.
 
 ## Một vòng làm việc
 ```powershell

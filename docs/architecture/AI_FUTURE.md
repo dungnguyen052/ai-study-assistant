@@ -1,5 +1,7 @@
 # AI sau nền tảng (chưa thực hiện)
 
+> **Đã lỗi thời (v0.1).** RAG, citations và pgvector đã được xây dựng. Kế hoạch hiện hành nằm ở [AI_ROADMAP.md](../../AI_ROADMAP.md). File này giữ lại để tham khảo định hướng ban đầu.
+
 ## Mục tiêu
 Không tải model, không chạy inference, không xây RAG, không Fine-tune trong v0.1. Để chuẩn bị, API và frontend tách theo module nghiệp vụ.
 

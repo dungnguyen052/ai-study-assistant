@@ -35,7 +35,9 @@ MVP Foundation và Core Learning đã được nghiệm thu:
 - Quiz, Flashcard, Learning Progress và Dashboard sử dụng dữ liệu thật trên server.
 - Không còn lỗi P0/P1 đã biết trong phạm vi MVP không phụ thuộc AI.
 
-AI provider thật chưa được cấu hình hoặc nghiệm thu. Nhóm đang cân nhắc Gemini API và phương án chạy mô hình local/có thể fine-tuning. Chi tiết kiểm thử gần nhất nằm trong [VALIDATION_REPORT.md](VALIDATION_REPORT.md).
+AI provider thật chưa được cấu hình hoặc nghiệm thu. Định hướng: chỉ dùng mô hình local (có thể fine-tune), không gọi API AI bên ngoài. Chi tiết kiểm thử gần nhất nằm trong [VALIDATION_REPORT.md](VALIDATION_REPORT.md).
+
+Thành viên nhận phần AI: đọc [AI_ROADMAP.md](AI_ROADMAP.md).
 
 ## Công nghệ sử dụng
 
@@ -360,7 +362,7 @@ Trạng thái quan trọng:
 - Chỉ đặt `AI_CONNECTION_VERIFIED=true` sau khi nhóm đã kiểm thử kết nối thật.
 - Không đưa API key vào frontend hoặc biến `EXPO_PUBLIC_*`.
 
-Nhóm sẽ quyết định giữa Gemini API và mô hình local/fine-tuned sau khi đánh giá chi phí, quyền riêng tư, chất lượng và khả năng vận hành.
+Định hướng: chỉ dùng mô hình local (có thể fine-tune), không gọi API AI bên ngoài (ADR-008). Kế hoạch chi tiết: [AI_ROADMAP.md](AI_ROADMAP.md).
 
 ## Database và migrations
 
@@ -534,9 +536,14 @@ Xem quy trình chi tiết tại [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Tiếp theo
 
-- Quyết định Gemini API hoặc mô hình local/fine-tuned.
-- Tích hợp provider thật và đánh giá chất lượng, quota, latency, chi phí và quyền riêng tư.
-- Xây dựng AI generation cho Quiz/Flashcard nếu được phê duyệt.
+Chi tiết từng giai đoạn AI: [AI_ROADMAP.md](AI_ROADMAP.md).
+
+- Merge `feature/huy-foundation` vào `main` và duyệt ADR-008 (chỉ dùng model local).
+- Xây bộ đánh giá (golden set + script eval) và đo baseline.
+- Thêm `LocalProvider` (Ollama/llama.cpp), so sánh các model local.
+- Cải thiện RAG: hybrid search, reranker, tinh chỉnh chunking.
+- Xây dựng AI generation cho Quiz/Flashcard (sinh viên duyệt trước khi lưu).
+- Fine-tune QLoRA chỉ khi số liệu eval cho thấy cần.
 - Hoàn thiện UI/UX sau khi luồng AI ổn định.
 - Kiểm thử runtime Android/iOS và nghiệm thu sản phẩm cuối.
 
@@ -548,3 +555,4 @@ Tài liệu bổ sung:
 - [Contribution Guide](CONTRIBUTING.md)
 - [Validation Report](VALIDATION_REPORT.md)
 - [Architecture Decisions](docs/architecture/)
+- [AI Roadmap & Handoff](AI_ROADMAP.md)

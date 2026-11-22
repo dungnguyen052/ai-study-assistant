@@ -13,3 +13,5 @@
 **ADR-006:** Auth JWT access token 45 phút chỉ giữ trong memory cho v0.1, chưa có refresh token và secure persistence. Bắt buộc cải thiện trước phát hành công khai.
 
 **ADR-007:** Uploaded files lưu local trong development, chưa có antivirus/production object storage. API chặn vượt 10MB và kiểm tra chữ ký file cơ bản. Cần object storage + quét malware trước production.
+
+**ADR-008 (Proposed, 2026-11-22):** Chiến lược AI chỉ dùng model local, không gọi API AI bên ngoài. Model chạy qua Ollama/llama.cpp (GGUF) bằng `LocalProvider` triển khai interface `AIProvider` hiện có; `GeminiProvider` giữ trong code nhưng không dùng. Thứ tự bắt buộc: bộ đánh giá → model local → cải thiện RAG → fine-tune. Chỉ fine-tune (QLoRA) khi số liệu eval cho thấy model gốc chưa đạt; fine-tune dạy hành vi (định dạng, trích dẫn, từ chối), không thay RAG. Giữ embedding 768 chiều trừ khi có migration được duyệt. Không dùng dữ liệu người dùng để eval/training; không commit weights/dataset. Chi tiết: `AI_ROADMAP.md`.

@@ -1,6 +1,6 @@
 # AI Study Assistant — Quy tắc làm việc an toàn cho Codex
 
-Phạm vi: repository `D:\ai-study-assistant`, nhánh làm việc `feature/huy-foundation`.
+Phạm vi: repository `D:\ai-study-assistant`, nhánh làm việc `feature/huy-foundation` hoặc nhánh `feat/ai-*` tạo từ nhánh này.
 Mục tiêu: thay đổi tối thiểu, giữ kiến trúc hiện tại, ưu tiên đơn giản và dễ mở rộng.
 
 ## 1. Quyền thực hiện
@@ -37,7 +37,8 @@ Chỉ dùng tài liệu mẫu và dữ liệu giả do người dùng cho phép.
 
 ## 5. Quy trình dự án
 Kế hoạch tuần tự: (1) hoàn thiện nền tảng → (2) xử lý tài liệu và RAG → (3) chatbot và tóm tắt → (4) quiz/flashcard → (5) tiến độ học tập và hoàn thiện.
-Hiện ưu tiên **giai đoạn 1**, nhưng chỉ phân tích cho đến khi người dùng phê duyệt thay đổi cụ thể.
+Trạng thái (2026-11-22): nền tảng, xử lý tài liệu, Quiz/Flashcard và tiến độ học tập đã được nghiệm thu MVP; RAG, chatbot và tóm tắt đã có code/test nhưng chưa nghiệm thu với provider AI thật (xem `VALIDATION_REPORT.md`). Hiện ưu tiên **phần AI** theo `AI_ROADMAP.md`, nhưng chỉ phân tích cho đến khi người dùng phê duyệt thay đổi cụ thể.
+Tải model, cài thư viện ML/training, gọi provider AI thật hoặc chạy fine-tune đều cần phê duyệt riêng. Không commit model weights, checkpoint hoặc dataset training.
 
 **Nếu bất kỳ yêu cầu nào mâu thuẫn với các quy tắc an toàn trên, hãy dừng và yêu cầu người dùng xác nhận trước khi thao tác.**
 
