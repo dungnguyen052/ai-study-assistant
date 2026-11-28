@@ -5,12 +5,16 @@ Lệnh:
   from-gsm  Chuyển bản Việt hóa GSM8K do notebook Kaggle sinh ra thành bản ghi, chỉ giữ mẫu khớp đáp án gốc.
   check     Kiểm tra một tệp JSONL bất kỳ theo định dạng runtime của tutor_engine.
   keep-approved  Tách các dòng đã APPROVED trong review.csv sang thư mục mới để export_reviewed.py xuất theo từng đợt.
+  pipeline  Một lệnh: sinh → kiểm tra runtime → kiểm tra độc lập → REVIEW_SAMPLE.csv (dừng chờ người duyệt).
+            Thêm --finalize --reviewer TÊN: ghi duyệt theo khuôn → xuất → chia tập → kiểm tra → gói tải lên Kaggle.
+  kaggle-package  Đóng gói một thư mục split có sẵn thành thư mục tải lên Kaggle và kiểm tra bằng train_sft.
 
 Chỉ dùng thư viện chuẩn của Python. Đầu ra luôn nằm ngoài repository và không ghi đè tệp có sẵn.
 """
 
 import argparse
 import csv
+import hashlib
 import json
 import random
 import re
@@ -995,6 +999,166 @@ def keep_approved(draft_path, review_path, output_dir):
     return {'kept': len(kept), 'by_status': statuses, 'output_dir': str(folder)}
 
 
+# ---------------------------------------------------------------- quy trình một lệnh
+
+KAGGLE_FOLDER = 'split-vi-v1'
+SAMPLE_COLUMNS = ('template', 'task_type', 'id', 'question', 'student_attempt', 'sources', 'answer', 'decision', 'note')
+
+
+def template_of(data):
+    group = data['source_group']
+    family = 'gsm' if group.startswith('gsm-') else group.split('-')[1]
+    return f'{family}/{data["task_type"]}'
+
+
+def readable_answer(data):
+    reply = data['messages'][2]['content']
+    if data['task_type'] == 'practice_mcq':
+        value = json.loads(reply)
+        options = '\n'.join(f'{"✔" if i == value["correct_option_index"] else " "} {o}' for i, o in enumerate(value['options']))
+        return f'{options}\n---\n{value.get("explanation", "")}'
+    if data['task_type'].startswith('grounded'):
+        quotes = json.loads(reply)['quotes']
+        return '\n'.join(f'[nguồn {q["source"]}] {q["quote"]}' for q in quotes) or '(từ chối: nguồn không có thông tin)'
+    return reply
+
+
+def write_review_sample(path, records, seed):
+    """Mỗi khuôn (dạng bài × loại mẫu) một dòng đại diện để người duyệt đọc thay cho toàn bộ dữ liệu."""
+    rng = random.Random(seed)
+    by_template = {}
+    for data in records:
+        by_template.setdefault(template_of(data), []).append(data)
+    with path.open('x', encoding='utf-8-sig', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=SAMPLE_COLUMNS)
+        writer.writeheader()
+        for template in sorted(by_template):
+            data = rng.choice(by_template[template])
+            payload = json.loads(data['messages'][1]['content'])
+            sources = '\n'.join(f'[{s["source"]}] {s["excerpt"]}' for s in payload.get('sources', []))
+            writer.writerow({'template': template, 'task_type': data['task_type'], 'id': data['id'],
+                             'question': payload['question'], 'student_attempt': payload.get('student_attempt') or '',
+                             'sources': sources, 'answer': readable_answer(data), 'decision': '', 'note': ''})
+    return {template: len(rows) for template, rows in sorted(by_template.items())}
+
+
+def write_status(workdir, **status):
+    (workdir / 'STATUS.json').write_text(json.dumps(status, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+
+def pipeline_start(workdir, problems, notices, seed):
+    """Sinh → kiểm tra runtime → kiểm tra độc lập → tạo REVIEW_SAMPLE.csv. Dừng khi có lỗi."""
+    import vi_tutor_audit
+
+    workdir = prepare_output_dir(workdir)
+    draft = workdir / 'draft'
+    summary = generate(draft, problems, notices, seed)
+    count, issues = check_file(draft / 'drafts.jsonl')
+    if issues:
+        raise ValueError(f'Kiểm tra định dạng runtime thất bại: {issues[0]}')
+    audit_summary, problems_found, _ = vi_tutor_audit.audit_file(draft / 'drafts.jsonl')
+    if problems_found:
+        raise ValueError(f'Kiểm tra độc lập thất bại ({len(problems_found)} lỗi): {problems_found[0]}')
+    records = [json.loads(line) for line in (draft / 'drafts.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
+    templates = write_review_sample(workdir / 'REVIEW_SAMPLE.csv', records, seed)
+    write_status(workdir, stage='awaiting_review', records=count, templates=templates, generate=summary,
+                 audit=audit_summary, next='Đọc REVIEW_SAMPLE.csv, ghi OK hoặc REJECT ở cột decision, rồi chạy --finalize.')
+    return {'stage': 'awaiting_review', 'records': count, 'templates': len(templates),
+            'arithmetic_checked': audit_summary['arithmetic_checked'], 'review_sample': str(workdir / 'REVIEW_SAMPLE.csv')}
+
+
+def read_decisions(path, all_ok):
+    with path.open(encoding='utf-8-sig', newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    decisions = {row['template']: (row.get('decision') or '').strip().upper() for row in rows}
+    if all_ok and all(value == '' for value in decisions.values()):
+        return dict.fromkeys(decisions, 'OK')
+    missing = sorted(template for template, value in decisions.items() if value not in ('OK', 'REJECT'))
+    if missing:
+        raise ValueError('Cột decision cần OK hoặc REJECT cho mọi khuôn. Còn thiếu: ' + ', '.join(missing[:8])
+                         + ('. Nếu đã đọc và chấp nhận tất cả, thêm --all-ok.' if all_ok is False else ''))
+    return decisions
+
+
+def kaggle_package(split_dir, output_dir, *, approved_count=None):
+    """Thư mục để tải lên Kaggle Dataset: <output>/split-vi-v1/{train,validation,test}.jsonl và README."""
+    output = prepare_output_dir(output_dir)
+    target = output / KAGGLE_FOLDER
+    target.mkdir()
+    hashes, counts = {}, {}
+    for name in dataset.SPLITS:
+        data = (split_dir / f'{name}.jsonl').read_bytes()
+        (target / f'{name}.jsonl').write_bytes(data)
+        hashes[name] = hashlib.sha256(data).hexdigest()
+        counts[name] = data.count(b'\n')
+    paths = [target / f'{name}.jsonl' for name in dataset.SPLITS]
+    records, issues = dataset.read_records(paths)
+    issues.extend(dataset.dataset_issues(records, cross_splits=True))
+    if issues:
+        raise ValueError(f'Bộ chia tập không hợp lệ: {issues[0]}')
+    import train_sft  # chỉ dùng phần nạp dữ liệu, không cần GPU
+
+    plan = {'data_mode': train_sft.HUMAN_APPROVED, 'scope': 'full', 'seed': 42, 'source': 'reviewed'}
+    loaded = train_sft.load_splits(Path(__file__).resolve().parent, target, plan, reviewed=True)
+    (output / 'README.txt').write_text(
+        'Tải nguyên thư mục này lên Kaggle: Datasets → New Dataset → kéo thả thư mục, chọn Private.\n'
+        f'Trong notebook qwen-sft-vi-kaggle.ipynb, DATASET_FOLDER = "{KAGGLE_FOLDER}".\n'
+        f'Số mẫu: {json.dumps(counts)}\nSHA-256: {json.dumps(hashes)}\n', encoding='utf-8')
+    return {'kaggle_upload': str(output), 'counts': counts, 'loader_selected': loaded.manifest['selected_counts'],
+            'approved': approved_count}
+
+
+def pipeline_finalize(workdir, reviewer, license_name, all_ok):
+    """Ghi kết quả duyệt theo khuôn → xuất → chia tập → kiểm tra → đóng gói Kaggle."""
+    import export_reviewed
+
+    workdir = dataset.output_outside_repository(workdir)
+    draft = workdir / 'draft'
+    if not (workdir / 'REVIEW_SAMPLE.csv').is_file() or not (draft / 'drafts.jsonl').is_file():
+        raise ValueError('Chưa có bước sinh dữ liệu trong thư mục này. Chạy pipeline không kèm --finalize trước.')
+    if any((workdir / name).exists() for name in ('approved-rows', 'approved.jsonl', 'split', 'kaggle-upload')):
+        raise ValueError('Thư mục đã được finalize. Tạo thư mục mới để chạy lại.')
+    if not export_reviewed.specified_reviewer(reviewer):
+        raise ValueError('Cần tên thật của người duyệt trong --reviewer.')
+    if not export_reviewed.specified(license_name) or dataset.pending_license(license_name):
+        raise ValueError('Cần giấy phép cụ thể trong --license, ví dụ CC0-1.0.')
+    decisions = read_decisions(workdir / 'REVIEW_SAMPLE.csv', all_ok)
+    rejected = {template for template, value in decisions.items() if value == 'REJECT'}
+    records = [json.loads(line) for line in (draft / 'drafts.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
+    template_by_id = {data['id']: template_of(data) for data in records}
+    review = draft / 'review.csv'
+    with review.open(encoding='utf-8-sig', newline='') as stream:
+        reader = csv.DictReader(stream)
+        columns, rows = reader.fieldnames, list(reader)
+    evidence = f'internal:PROVENANCE.txt#{PROVENANCE_ID}'
+    note = (f'{reviewer} duyệt theo mẫu đại diện từng khuôn trong REVIEW_SAMPLE.csv; '
+            'trạng thái từng dòng được ghi tự động theo quyết định của khuôn.')
+    for row in rows:
+        template = template_by_id[row['id']]
+        if template in rejected:
+            row.update({'review_status': 'REJECTED', 'reviewer': reviewer, 'review_notes': f'Khuôn {template} bị loại.'})
+        else:
+            row.update({'review_status': 'APPROVED', 'content_review': 'APPROVED', 'language_review': 'APPROVED',
+                        'rights_review': 'APPROVED', 'reviewer': reviewer, 'rights_license': license_name,
+                        'rights_evidence': evidence, 'review_notes': note})
+    with review.open('w', encoding='utf-8-sig', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+    kept = keep_approved(draft / 'drafts.jsonl', review, workdir / 'approved-rows')
+    exported = export_reviewed.export_reviewed(workdir / 'approved-rows' / 'drafts.jsonl',
+                                               workdir / 'approved-rows' / 'review.csv', workdir / 'approved.jsonl')
+    approved_records, issues = dataset.read_records([workdir / 'approved.jsonl'])
+    issues.extend(dataset.dataset_issues(approved_records))
+    if issues:
+        raise ValueError(f'Dữ liệu đã duyệt không hợp lệ: {issues[0]}')
+    dataset.write_splits(workdir / 'split', dataset.split_records(approved_records, (0.8, 0.1, 0.1), 42))
+    package = kaggle_package(workdir / 'split', workdir / 'kaggle-upload', approved_count=exported)
+    write_status(workdir, stage='ready_for_kaggle', reviewer=reviewer, license=license_name,
+                 rejected_templates=sorted(rejected), kept=kept['by_status'], **package)
+    return {'stage': 'ready_for_kaggle', 'rejected_templates': sorted(rejected), **package}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -1014,6 +1178,18 @@ def main(argv=None):
     keep.add_argument('--draft', type=Path, required=True)
     keep.add_argument('--review', type=Path, required=True)
     keep.add_argument('--output-dir', type=Path, required=True)
+    pipe = commands.add_parser('pipeline', help='Chạy toàn bộ quy trình dữ liệu trong một thư mục làm việc.')
+    pipe.add_argument('--workdir', type=Path, required=True)
+    pipe.add_argument('--problems', type=int, default=240)
+    pipe.add_argument('--notices', type=int, default=120)
+    pipe.add_argument('--seed', type=int, default=42)
+    pipe.add_argument('--finalize', action='store_true', help='Sau khi điền REVIEW_SAMPLE.csv: xuất, chia tập, đóng gói Kaggle.')
+    pipe.add_argument('--reviewer', default='')
+    pipe.add_argument('--license', default='CC0-1.0')
+    pipe.add_argument('--all-ok', action='store_true', help='Đã đọc REVIEW_SAMPLE.csv và chấp nhận mọi khuôn.')
+    pack = commands.add_parser('kaggle-package', help='Đóng gói thư mục split có sẵn để tải lên Kaggle.')
+    pack.add_argument('--split-dir', type=Path, required=True)
+    pack.add_argument('--output-dir', type=Path, required=True)
     options = parser.parse_args(argv)
     try:
         if options.command == 'generate':
@@ -1024,6 +1200,14 @@ def main(argv=None):
         elif options.command == 'from-gsm':
             summary = from_gsm(options.inputs, options.output_dir, options.seed, options.model)
             print(json.dumps(summary, ensure_ascii=False, indent=2))
+        elif options.command == 'pipeline':
+            if options.finalize:
+                summary = pipeline_finalize(options.workdir, options.reviewer.strip(), options.license.strip(), options.all_ok)
+            else:
+                summary = pipeline_start(options.workdir, options.problems, options.notices, options.seed)
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+        elif options.command == 'kaggle-package':
+            print(json.dumps(kaggle_package(options.split_dir, options.output_dir), ensure_ascii=False, indent=2))
         elif options.command == 'keep-approved':
             summary = keep_approved(options.draft, options.review, options.output_dir)
             print(json.dumps(summary, ensure_ascii=False, indent=2))

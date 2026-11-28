@@ -21,7 +21,8 @@ BUNDLE = 'run-state.bin'
 LIMIT = 4 * 1024**3
 INDEX_LIMIT = 512 * 1024
 SUBDIRECTORIES = {'checkpoints', 'validation-adapters', 'adapter', 'reports', 'evaluation'}
-RUN_PATTERN = re.compile(r'kaggle-v(?:2|21)-[A-Za-z0-9][A-Za-z0-9_-]{0,60}\Z')
+RUN_PATTERN = re.compile(r'kaggle-v(?:2|21|i)-[A-Za-z0-9][A-Za-z0-9_-]{0,60}\Z')
+AUTO_RUN_PREFIXES = ('kaggle-v21-', 'kaggle-vi-')
 DATASET_PATTERN = re.compile(r'([A-Za-z0-9][A-Za-z0-9_-]{0,79})/([a-z0-9][a-z0-9-]{0,79})\Z')
 HEX = re.compile(r'[a-f0-9]{64}\Z')
 
@@ -122,7 +123,8 @@ def unpack_bundle(bundle, destination, index):
 
 
 def run_dataset_slug(run_id):
-    return 'qwen-v21-' + hashlib.sha256(run_id.encode()).hexdigest()[:20]
+    prefix = 'qwen-vi-' if run_id.startswith('kaggle-vi-') else 'qwen-v21-'
+    return prefix + hashlib.sha256(run_id.encode()).hexdigest()[:20]
 
 
 def remote_call(operation, *, action='gọi API'):
@@ -215,7 +217,7 @@ class KaggleDataset:
 
     def upload(self, folder, run_id):
         (folder / 'dataset-metadata.json').write_bytes(json_bytes({'id': self.reference}))
-        release = 'V2.1' if run_id.startswith('kaggle-v21-') else 'V2'
+        release = 'V2.1' if run_id.startswith('kaggle-v21-') else 'VI' if run_id.startswith('kaggle-vi-') else 'V2'
         action = 'tạo version kho checkpoint'
         result = remote_call(lambda: self.api.dataset_create_version(
             str(folder), f'Qwen Tutor {release} {run_id}', quiet=True, convert_to_csv=False,
@@ -253,8 +255,8 @@ class KaggleRunStore:
         reference = reference.strip()
         automatic = reference == 'auto'
         match = DATASET_PATTERN.fullmatch(reference)
-        if automatic and (not run_id or not RUN_PATTERN.fullmatch(run_id) or not run_id.startswith('kaggle-v21-')):
-            raise ValueError('Tạo Dataset checkpoint tự động chỉ dành cho RUN_ID Kaggle V2.1.')
+        if automatic and (not run_id or not RUN_PATTERN.fullmatch(run_id) or not run_id.startswith(AUTO_RUN_PREFIXES)):
+            raise ValueError('Tạo Dataset checkpoint tự động chỉ dành cho RUN_ID Kaggle V2.1 hoặc kaggle-vi-.')
         if not automatic and not match:
             raise ValueError('Dataset checkpoint cần định danh owner/slug.')
 

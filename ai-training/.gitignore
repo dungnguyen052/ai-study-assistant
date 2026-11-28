@@ -79,3 +79,8 @@
 !/test_vi_tutor_synth.py
 !/qwen-vi-gsm-draft-kaggle.ipynb
 !/RUNBOOK-VI-DATA.txt
+!/vi_tutor_audit.py
+!/vi_runtime_eval.py
+!/build_vi_kaggle_notebook.py
+!/qwen-sft-vi-kaggle.ipynb
+!/test_vi_kaggle.py

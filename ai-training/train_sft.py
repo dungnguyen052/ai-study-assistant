@@ -43,6 +43,7 @@ KAGGLE_V2_MANIFEST_SHA256 = 'deeebee423792315d8c68b25738158bf34f21eec4cb37be8a43
 KAGGLE_V21_ZIP = 'qwen_tutor_auto_curated_v21.zip'
 KAGGLE_V21_MANIFEST_SHA256 = 'eb47c9f489fd33aa0e38565ef298fc728bd9cb20286597753d09c2662d5e0c77'
 V21_DATASET_TAG = 'qwen-tutor-v2.1'
+KAGGLE_VI_PREFIX = 'kaggle-vi-'
 KAGGLE_EVAL_SYNC_INTERVAL = 64
 GIB = 2**30
 SMOKE_STEPS = 2
@@ -193,6 +194,13 @@ def validate_runtime_options(args):
         return
     if not args.input_root or not args.checkpoint_dataset:
         raise ValueError('Kaggle cần thư mục Dataset đầu vào và định danh Dataset checkpoint riêng tư.')
+    if args.mode != 'EVALUATE_ONLY' and data_mode(args) == HUMAN_APPROVED:
+        # Dữ liệu tiếng Việt đã duyệt (vi_tutor_synth.py): thư mục split riêng, mã lượt kaggle-vi-, không dùng ZIP pilot.
+        if not args.run_id.startswith(KAGGLE_VI_PREFIX) or len(args.run_id) == len(KAGGLE_VI_PREFIX):
+            raise ValueError(f'Mã lượt Kaggle cho dữ liệu đã duyệt cần tiền tố {KAGGLE_VI_PREFIX} và phần định danh riêng.')
+        if args.continue_best or any((args.v1_adapter_root, args.v2_adapter_root, args.v2_run_id)):
+            raise ValueError('Lượt Kaggle dữ liệu đã duyệt không dùng adapter đối chứng hoặc lượt bổ sung.')
+        return
     if args.dataset_zip not in {KAGGLE_V2_ZIP, KAGGLE_V21_ZIP}:
         raise ValueError('Kaggle chỉ dùng gói V2 hoặc V2.1 đã phát hành.')
     v21 = args.dataset_zip == KAGGLE_V21_ZIP
