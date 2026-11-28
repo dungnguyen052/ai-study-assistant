@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Annotated
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
+
+from pydantic import UUID4, BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 
 class UserCreate(BaseModel):
@@ -25,6 +26,20 @@ class UserRead(BaseModel):
     email: EmailStr
     full_name: str
     created_at: datetime
+
+
+class SessionResponse(TokenResponse):
+    session_id: str
+    user: UserRead
+    refresh_token: str | None = None
+
+
+class SessionInput(BaseModel):
+    session_id: str | None = Field(default=None, max_length=36)
+
+
+class RefreshInput(SessionInput):
+    attempt: UUID4
 
 
 CourseText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]

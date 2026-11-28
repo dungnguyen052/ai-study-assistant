@@ -1,4 +1,4 @@
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Shell } from "../src/components/shell";
 import { Action, Card, Heading, Pill } from "../src/components/ui";
@@ -53,8 +53,8 @@ export default function Profile() {
       <Action
         title={demo ? "Đăng nhập / tạo tài khoản" : "Đăng xuất"}
         onPress={() => {
-          logout();
-          router.replace("/sign-in");
+          if (demo) router.push("/sign-in");
+          else void logout();
         }}
       />
     </Shell>

@@ -2,11 +2,13 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState } from
 import { useFocusEffect } from "expo-router";
 import { ActivityIndicator, Modal, Platform, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
-import { Action, Card, Label, Pill } from "./ui";
+import { CoursePicker } from "./course-picker";
+import { Action, Card, Field, Label, Pill } from "./ui";
 import { C } from "../theme/tokens";
 import { sampleDocs } from "../data/demo";
 import { useAuth } from "../lib/auth";
-import { ApiError, uploadFile, type Document } from "../lib/api";
+import { ApiError, uploadFile, type Course, type Document } from "../lib/api";
+import { courseApi, courseErrorMessage } from "../lib/courses";
 import {
   documentApi,
   documentErrorMessage,
@@ -15,34 +17,55 @@ import {
   saveDocumentBlob,
   validateDocumentAsset,
 } from "../lib/documents";
+import { recordLearningOpen } from "../lib/learning";
+import { loadWithTimeout } from "../lib/load";
+import { normalizeSearchText } from "../lib/search";
 
 type Preview = { id: string; name: string; url: string };
 
-export function DocumentPanel({ courseId, disabled = false }: { courseId?: string; disabled?: boolean }) {
+export function DocumentPanel({ courseId, disabled = false, openId, onOpenHandled }: {
+  courseId?: string;
+  disabled?: boolean;
+  openId?: string;
+  onOpenHandled?: () => void;
+}) {
   const { token, demo } = useAuth();
   const [documents, setDocuments] = useState<Document[]>([]);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<string>();
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [coursesLoading, setCoursesLoading] = useState(false);
+  const [coursesError, setCoursesError] = useState("");
+  const [pickingCourse, setPickingCourse] = useState(false);
   const [loading, setLoading] = useState(!demo);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [historyError, setHistoryError] = useState("");
+  const [failedOpen, setFailedOpen] = useState<{ document: Document; download: boolean } | null>(null);
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Document | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const handledOpen = useRef<string | null>(null);
   const operation = useRef<string | null>(null);
   const pendingLoad = useRef<AbortController | null>(null);
+  const pendingCourses = useRef<AbortController | null>(null);
   const pendingFile = useRef<AbortController | null>(null);
   const downloads = useRef<(() => void)[]>([]);
   const mounted = useRef(true);
   const scope = useMemo(() => ({ token, courseId, demo }), [token, courseId, demo]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
+  const selectedCourse = courseId ?? filter;
+  const filterName = courses.find((course) => course.id === filter)?.title ?? "Môn học đã chọn";
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       pendingLoad.current?.abort();
+      pendingCourses.current?.abort();
       pendingFile.current?.abort();
       downloads.current.forEach((cleanup) => cleanup());
     };
@@ -50,14 +73,23 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
 
   useEffect(() => {
     pendingFile.current?.abort();
+    pendingCourses.current?.abort();
     downloads.current.forEach((cleanup) => cleanup());
     downloads.current = [];
     setDocuments([]);
+    setCourses([]);
+    setCoursesLoading(false);
+    setCoursesError("");
+    setPickingCourse(false);
+    setFilter(undefined);
+    setQuery("");
     setSelected(null);
     setPendingDelete(null);
     setPreview(null);
     setLoadError("");
     setActionError("");
+    setHistoryError("");
+    setFailedOpen(null);
     setNotice("");
     setBusy(null);
     operation.current = null;
@@ -77,15 +109,34 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
     pendingLoad.current = controller;
     setLoading(true);
     setLoadError("");
-    documentApi.list(token, courseId, controller.signal)
+    loadWithTimeout((signal) => documentApi.list(token, selectedCourse, signal), controller.signal)
       .then((data) => { if (!controller.signal.aborted) setDocuments(data); })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         setLoadError(documentErrorMessage(err));
         if (err instanceof ApiError && [401, 403, 404].includes(err.status)) setDocuments([]);
       })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-  }, [token, courseId, demo]);
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          pendingLoad.current = null;
+          setLoading(false);
+        }
+      });
+  }, [token, selectedCourse, demo]);
+
+  const refreshCourses = useCallback(() => {
+    pendingCourses.current?.abort();
+    if (!token || demo) return;
+
+    const controller = new AbortController();
+    pendingCourses.current = controller;
+    setCoursesLoading(true);
+    setCoursesError("");
+    loadWithTimeout((signal) => courseApi.list(token, signal), controller.signal)
+      .then((data) => { if (!controller.signal.aborted) setCourses(data); })
+      .catch((err: unknown) => { if (!controller.signal.aborted) setCoursesError(courseErrorMessage(err)); })
+      .finally(() => { if (!controller.signal.aborted) setCoursesLoading(false); });
+  }, [token, demo]);
 
   useFocusEffect(useCallback(() => {
     refresh();
@@ -95,25 +146,26 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
     };
   }, [refresh]));
 
-  function isCurrent() {
+  const isCurrent = useCallback(() => {
     return mounted.current && currentScope.current === scope;
-  }
+  }, [scope]);
 
-  function begin(name: string) {
+  const begin = useCallback((name: string) => {
     if (disabled || operation.current) return false;
     operation.current = name;
     setBusy(name);
     setActionError("");
+    setFailedOpen(null);
     setNotice("");
     return true;
-  }
+  }, [disabled]);
 
-  function finish() {
+  const finish = useCallback(() => {
     if (isCurrent()) {
       operation.current = null;
       setBusy(null);
     }
-  }
+  }, [isCurrent]);
 
   async function pick() {
     if (!begin("pick")) return;
@@ -138,7 +190,7 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
   async function upload() {
     if (!token || !selected || !begin("upload")) return;
     try {
-      const created = await uploadFile(token, selected, courseId);
+      const created = await uploadFile(token, selected, selectedCourse);
       if (!isCurrent()) return;
       setDocuments((old) => [created, ...old.filter((doc) => doc.id !== created.id)]);
       setSelected(null);
@@ -151,30 +203,55 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
     }
   }
 
-  async function open(document: Document, download = false) {
+  const open = useCallback(async (document: Document, download = false) => {
     if (!token || !begin(`file:${document.id}`)) return;
+    setHistoryError("");
     const controller = new AbortController();
     pendingFile.current = controller;
     try {
       if (Platform.OS !== "web") {
         await openNativeDocument(document, token, controller.signal);
-        if (isCurrent() && !controller.signal.aborted) setNotice("Tệp đã sẵn sàng để mở hoặc lưu qua ứng dụng phù hợp.");
-        return;
-      }
-      const blob = await documentApi.download(document.id, token, controller.signal);
-      if (!isCurrent() || controller.signal.aborted) return;
-      if (download || document.media_type !== "application/pdf") {
-        downloads.current.push(saveDocumentBlob(blob, document.original_name));
-        setNotice("Đã gửi tệp tới trình tải xuống của trình duyệt.");
+        if (!isCurrent() || controller.signal.aborted) return;
+        setNotice("Tệp đã sẵn sàng để mở hoặc lưu qua ứng dụng phù hợp.");
       } else {
-        setPreview({ id: document.id, name: document.original_name, url: URL.createObjectURL(blob) });
+        const blob = await loadWithTimeout((signal) => documentApi.download(document.id, token, signal), controller.signal);
+        if (!isCurrent() || controller.signal.aborted) return;
+        if (download || document.media_type !== "application/pdf") {
+          downloads.current.push(saveDocumentBlob(blob, document.original_name));
+          setNotice("Đã gửi tệp tới trình tải xuống của trình duyệt.");
+        } else {
+          setPreview({ id: document.id, name: document.original_name, url: URL.createObjectURL(blob) });
+        }
+        if (download && document.media_type === "application/pdf") return;
       }
+      void recordLearningOpen("document", document.id, token).catch(() => {
+        if (isCurrent()) setHistoryError("Chưa lưu được mục Tiếp tục học.");
+      });
     } catch (err) {
-      if (isCurrent() && !controller.signal.aborted) setActionError(documentErrorMessage(err));
+      if (isCurrent() && !controller.signal.aborted) {
+        setActionError(documentErrorMessage(err));
+        if (!(err instanceof ApiError && [401, 403, 404].includes(err.status))) {
+          setFailedOpen({ document, download });
+        }
+      }
     } finally {
       finish();
     }
-  }
+  }, [token, begin, finish, isCurrent]);
+
+  useFocusEffect(useCallback(() => {
+    if (!openId) {
+      handledOpen.current = null;
+      return;
+    }
+    if (!token || demo || disabled || busy || loading || pendingLoad.current || loadError || handledOpen.current === openId) return;
+
+    handledOpen.current = openId;
+    onOpenHandled?.();
+    const document = documents.find((item) => item.id === openId);
+    if (document) void open(document);
+    else setActionError("Tài liệu này không còn khả dụng.");
+  }, [openId, onOpenHandled, token, demo, disabled, busy, loading, loadError, documents, open]));
 
   async function remove() {
     if (!token || !pendingDelete || !begin("delete")) return;
@@ -194,8 +271,25 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
     }
   }
 
+  function chooseCourse(value: string) {
+    const nextFilter = value === "all" ? undefined : value;
+    setPickingCourse(false);
+    if (nextFilter === filter) return;
+    pendingLoad.current?.abort();
+    setFilter(nextFilter);
+    setDocuments([]);
+    setLoadError("");
+    setLoading(true);
+    setActionError("");
+    setFailedOpen(null);
+    setPreview(null);
+    setNotice("");
+  }
+
   const locked = disabled || busy !== null;
-  const visible = demo ? (courseId ? [] : sampleDocs) : documents;
+  const items = demo ? (courseId ? [] : sampleDocs) : documents;
+  const search = normalizeSearchText(query);
+  const visible = search ? items.filter((doc) => normalizeSearchText(doc.original_name).includes(search)) : items;
 
   return (
     <View style={{ gap: 12, marginTop: 20 }}>
@@ -204,10 +298,9 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
         <Pill tint={C.softYellow}>Tài liệu minh họa · Đăng nhập để quản lý tài liệu thật</Pill>
       ) : (
         <>
+          {!courseId && <Action title={`Bộ lọc: ${filter ? filterName : "Tất cả tài liệu"}`} onPress={() => { setPickingCourse(true); refreshCourses(); }} secondary disabled={locked} />}
           <Text style={{ color: C.muted, lineHeight: 20 }}>
-            {courseId
-              ? "Tài liệu tải lên tại đây sẽ được gắn với môn học đang mở."
-              : "Để gắn tài liệu với môn học, hãy tải lên tại trang chi tiết môn học. Tải lên tại đây sẽ lưu vào thư viện chung."}
+            {selectedCourse ? "Tệp tải lên sẽ được gắn với môn học này." : "Tệp tải lên sẽ được lưu vào thư viện chung."}
           </Text>
           <Action title={busy === "pick" ? "Đang chọn tệp..." : "+ Chọn PDF / DOCX / PPTX"} onPress={pick} disabled={locked || loading} />
           {selected && (
@@ -222,8 +315,12 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
           )}
         </>
       )}
+      <Field placeholder="Tìm tài liệu theo tên tệp" value={query} onChangeText={setQuery} />
       {!!notice && <Text accessibilityLiveRegion="polite" style={{ color: C.indigo }}>{notice}</Text>}
+      {!!historyError && <Text accessibilityLiveRegion="polite" style={{ color: C.danger }}>{historyError}</Text>}
       {!!actionError && !pendingDelete && <Text accessibilityRole="alert" style={{ color: C.danger }}>{actionError}</Text>}
+      {!!actionError && failedOpen && !pendingDelete && <Action title="Thử tải lại tệp" onPress={() => void open(failedOpen.document, failedOpen.download)} secondary disabled={locked} />}
+      {busy?.startsWith("file:") && <Text accessibilityLiveRegion="polite" style={{ color: C.muted }}>Đang tải tệp...</Text>}
       {loading && !demo && (
         <View style={{ gap: 8 }}>
           <ActivityIndicator color={C.indigo} />
@@ -236,8 +333,8 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
           <Action title="Thử tải lại tài liệu" onPress={refresh} secondary disabled={locked || loading} />
         </Card>
       )}
-      {!demo && !loading && !loadError && !documents.length && (
-        <Card><Text style={{ color: C.muted }}>Chưa có tài liệu{courseId ? " trong môn học này" : " nào"}. Hãy chọn tệp đầu tiên của bạn.</Text></Card>
+      {(!loading || demo) && !loadError && visible.length === 0 && (
+        <Card><Text style={{ color: C.muted }}>{search ? "Không tìm thấy tài liệu phù hợp." : `Chưa có tài liệu${selectedCourse ? " trong môn học này" : " nào"}.`}</Text></Card>
       )}
       {preview && Platform.OS === "web" && (
         <Card style={{ gap: 12 }}>
@@ -247,7 +344,7 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
           {createElement("iframe", { src: preview.url, title: preview.name, style: { width: "100%", height: 500, border: 0 } })}
         </Card>
       )}
-      {visible.map((doc) => (
+      {(!loading || demo) && !loadError && visible.map((doc) => (
         <Card key={doc.id} style={{ gap: 12 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
             <View style={{ backgroundColor: doc.media_type === "application/pdf" ? C.softPeach : C.lavender, borderRadius: 12, padding: 12 }}>
@@ -269,6 +366,17 @@ export function DocumentPanel({ courseId, disabled = false }: { courseId?: strin
           )}
         </Card>
       ))}
+      <CoursePicker
+        visible={pickingCourse}
+        title="Lọc tài liệu theo môn học"
+        courses={courses}
+        options={[{ id: "all", title: "Tất cả tài liệu" }]}
+        loading={coursesLoading}
+        error={coursesError}
+        onRetry={refreshCourses}
+        onSelect={chooseCourse}
+        onClose={() => setPickingCourse(false)}
+      />
       <Modal visible={pendingDelete !== null} transparent animationType="fade" onRequestClose={() => { if (!operation.current) setPendingDelete(null); }}>
         <View style={{ flex: 1, backgroundColor: "rgba(38,48,73,0.4)", justifyContent: "center", alignItems: "center", padding: 20 }}>
           <Card style={{ width: "100%", maxWidth: 480, gap: 14 }}>

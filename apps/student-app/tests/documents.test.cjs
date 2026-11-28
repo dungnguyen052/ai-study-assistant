@@ -20,6 +20,7 @@ class ApiError extends Error {
 function loadDocuments({
   request = async () => undefined,
   requestBlob = async () => undefined,
+  requestBytes = async () => new Uint8Array(),
   sharing = {},
   fileSystem = {},
   globals = {},
@@ -28,7 +29,7 @@ function loadDocuments({
     exports: {},
     require(name) {
       if (name === "./api") return {
-        ApiError, request, requestBlob, baseUrl: "https://study.example/api/v1",
+        ApiError, request, requestBlob, requestBytes,
       };
       if (name === "expo-sharing") return sharing;
       if (name === "expo-file-system") return fileSystem;
@@ -229,14 +230,16 @@ function nativeHarness({ available = true, downloadError, shareError, onDownload
       this.name = name;
       files.push(this);
     }
-    static async downloadFileAsync(...args) {
+    create() { calls.push(["createFile", this]); }
+    write(bytes) { calls.push(["write", this, bytes]); }
+  }
+  const api = loadDocuments({
+    async requestBytes(...args) {
       calls.push(["download", ...args]);
       if (onDownload) await onDownload(...args);
       if (downloadError) throw downloadError;
-      return args[1];
-    }
-  }
-  const api = loadDocuments({
+      return new Uint8Array([37, 80, 68, 70]);
+    },
     sharing: {
       async isAvailableAsync() { calls.push(["isAvailable"]); return available; },
       async shareAsync(...args) {
@@ -253,11 +256,13 @@ test("native downloads use header-only authentication and share the downloaded f
   const { api, calls, directories, files } = nativeHarness();
   const controller = new AbortController();
   await api.openNativeDocument({ ...document, id: "document/?%" }, "private-token", controller.signal);
-  const [, url, destination, options] = calls.find(([name]) => name === "download");
-  assert.equal(url, "https://study.example/api/v1/documents/document%2F%3F%25/download");
+  const [, url, sessionId, signal] = calls.find(([name]) => name === "download");
+  const [, destination, bytes] = calls.find(([name]) => name === "write");
+  assert.equal(url, "/documents/document%2F%3F%25/download");
   assert.ok(!url.includes("private-token"));
-  assert.equal(options.headers.Authorization, "Bearer private-token");
-  assert.equal(options.signal, controller.signal);
+  assert.equal(sessionId, "private-token");
+  assert.equal(signal, controller.signal);
+  assert.deepEqual([...bytes], [37, 80, 68, 70]);
   assert.equal(destination, files[0]);
   const [, shareUrl, shareOptions] = calls.find(([name]) => name === "share");
   assert.equal(shareUrl, destination.uri);
@@ -297,12 +302,12 @@ test("already cancelled native actions do not create, download or share files", 
   assert.ok(!calls.some(([name]) => name === "download" || name === "share"));
 });
 
-test("native cancellation after download removes the cached file and prevents sharing", async () => {
+test("native cancellation after download prevents writing and sharing", async () => {
   const controller = new AbortController();
   const { api, calls, directories } = nativeHarness({ onDownload: () => controller.abort() });
   await api.openNativeDocument(document, "token", controller.signal);
   assert.equal(directories[0].exists, false);
-  assert.ok(calls.some(([name]) => name === "deleteDirectory"));
+  assert.ok(!calls.some(([name]) => name === "createFile"));
   assert.ok(!calls.some(([name]) => name === "share"));
 });
 
@@ -315,7 +320,7 @@ for (const phase of ["downloadError", "shareError"]) {
       return true;
     });
     assert.equal(directories[0].exists, false);
-    assert.ok(calls.some(([name]) => name === "deleteDirectory"));
+    if (phase === "shareError") assert.ok(calls.some(([name]) => name === "deleteDirectory"));
     if (phase === "downloadError") assert.ok(!calls.some(([name]) => name === "share"));
   });
 }

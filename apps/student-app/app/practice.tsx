@@ -1,153 +1,179 @@
-import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Text, View } from "react-native";
+import { PracticeAttempt, type PracticeNavigationGuard } from "../src/components/practice-attempt";
+import { PracticeBank } from "../src/components/practice-bank";
+import { PracticeHistory, PracticeResultCard } from "../src/components/practice-history";
 import { Shell } from "../src/components/shell";
-import { Action, Card, Heading, Pill } from "../src/components/ui";
+import { Action, Card, Heading } from "../src/components/ui";
+import { useAuth } from "../src/lib/auth";
+import { loadWithTimeout } from "../src/lib/load";
+import { practiceApi, practiceErrorMessage, type PracticeResult, type StartedAttempt } from "../src/lib/practice";
 import { C } from "../src/theme/tokens";
 
-const questions = [
-  {
-    q: "Với hàm số y = ax² + bx + c (a ≠ 0), đồ thị có dạng gì?",
-    choices: ["Đường thẳng", "Đường tròn", "Parabol", "Hyperbol"],
-    correct: 2,
-    why: "Hàm bậc hai có đồ thị là một parabol.",
-  },
-  {
-    q: "Trong Python, len([1, 2, 3]) có giá trị bao nhiêu?",
-    choices: ["2", "3", "4", "Lỗi"],
-    correct: 1,
-    why: "Danh sách có 3 phần tử.",
-  },
-  {
-    q: "Một vòng lặp for i in range(n) thông thường chạy mấy lần?",
-    choices: ["n", "n + 1", "n²", "1"],
-    correct: 0,
-    why: "range(n) sinh n giá trị từ 0 đến n-1.",
-  },
-];
-export default function Practice() {
-  const [index, setIndex] = useState(0);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [answers, setAnswers] = useState<(number | null)[]>([]);
-  const [finished, setFinished] = useState(false);
-  const correct = answers.filter((a, i) => a === questions[i].correct).length;
-  function next() {
-    if (selected === null) return;
-    const nextAnswers = [...answers, selected];
-    setAnswers(nextAnswers);
-    if (index === questions.length - 1) setFinished(true);
-    else {
-      setIndex((i) => i + 1);
-      setSelected(null);
+type ResultView = { kind: "result"; result: PracticeResult; origin: "submitted" | "history" | "progress" };
+
+type PracticeView =
+  | { kind: "bank" }
+  | { kind: "linkedResult" }
+  | { kind: "attempt"; attempt: StartedAttempt; returnTo?: ResultView }
+  | ResultView
+  | { kind: "history" };
+
+type PendingView = { kind: "start" | "result"; id: string };
+
+type WorkspaceProps = {
+  token: string;
+  courseId?: string;
+  attemptId?: string;
+  onOpenBank: () => void;
+  onOpenProgress: () => void;
+  onOpenLinkedResult: (id: string) => void;
+  setLeaveGuard: (guard: PracticeNavigationGuard | null) => void;
+};
+
+function PracticeWorkspace({ token, courseId, attemptId, onOpenBank, onOpenProgress, onOpenLinkedResult, setLeaveGuard }: WorkspaceProps) {
+  const [view, setView] = useState<PracticeView>({ kind: attemptId ? "linkedResult" : "bank" });
+  const [pending, setPending] = useState<PendingView | null>(null);
+  const [error, setError] = useState("");
+  const operation = useRef<AbortController | null>(null);
+
+  const show = useCallback((next: PracticeView) => {
+    setError("");
+    setView(next);
+  }, []);
+
+  const loadView = useCallback(async (target: PendingView, load: (signal: AbortSignal) => Promise<PracticeView>) => {
+    if (operation.current) return;
+    const controller = new AbortController();
+    operation.current = controller;
+    setPending(target);
+    setError("");
+    try {
+      const next = await loadWithTimeout(load, controller.signal);
+      if (!controller.signal.aborted) show(next);
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(practiceErrorMessage(reason));
+    } finally {
+      if (!controller.signal.aborted) setPending(null);
+      if (operation.current === controller) operation.current = null;
     }
+  }, [show]);
+
+  function start(quizId: string, returnTo?: ResultView) {
+    void loadView({ kind: "start", id: quizId }, async (signal) => ({
+      kind: "attempt",
+      attempt: await practiceApi.start(quizId, token, signal),
+      returnTo,
+    }));
   }
-  function reset() {
-    setIndex(0);
-    setSelected(null);
-    setAnswers([]);
-    setFinished(false);
+
+  function reviewWrong(resultView: ResultView) {
+    const id = resultView.result.id;
+    void loadView({ kind: "start", id }, async (signal) => ({
+      kind: "attempt",
+      attempt: await practiceApi.review(id, token, signal),
+      returnTo: resultView,
+    }));
   }
+
+  const openResult = useCallback((id: string, origin: "history" | "progress") => {
+    void loadView({ kind: "result", id }, async (signal) => ({
+      kind: "result",
+      result: await practiceApi.getAttempt(id, token, signal),
+      origin,
+    }));
+  }, [loadView, token]);
+
+  useEffect(() => {
+    if (attemptId) openResult(attemptId, "progress");
+    return () => {
+      operation.current?.abort();
+      operation.current = null;
+    };
+  }, [attemptId, openResult]);
+
+  function goToBank() {
+    if (attemptId) onOpenBank();
+    else show({ kind: "bank" });
+  }
+
+  const goToHistory = () => show({ kind: "history" });
   return (
-    <Shell>
-      <Heading sub="Một câu đúng hôm nay giúp bạn tự tin hơn ngày mai.">
-        Luyện tập cùng nhau ◈
-      </Heading>
-      <Pill tint={C.softYellow}>
-        Bộ câu hỏi mẫu, chạy tại thiết bị · chưa lưu trên server
-      </Pill>
-      <Card style={{ maxWidth: 720, marginTop: 20, gap: 20 }}>
-        {finished ? (
-          <>
-            <Text style={{ textAlign: "center", fontSize: 42 }}>🎉</Text>
-            <Text
-              style={{
-                fontSize: 27,
-                textAlign: "center",
-                color: C.ink,
-                fontWeight: "900",
-              }}
-            >
-              Giỏi quá! Bạn đã hoàn thành.
-            </Text>
-            <Text
-              style={{
-                fontSize: 44,
-                fontWeight: "900",
-                color: C.indigo,
-                textAlign: "center",
-              }}
-            >
-              {correct}/{questions.length}
-            </Text>
-            <Text style={{ textAlign: "center", color: C.muted }}>
-              Đây là kết quả tạm thời trong phiên hiện tại.
-            </Text>
-            <Action title="Luyện tập lại" onPress={reset} />
-          </>
-        ) : (
-          <>
-            <View
-              style={{ flexDirection: "row", justifyContent: "space-between" }}
-            >
-              <Pill tint={C.lavender}>Thử thách nhỏ</Pill>
-              <Text style={{ color: C.muted, fontWeight: "700" }}>
-                Câu {index + 1}/{questions.length}
-              </Text>
+    <View style={{ gap: 14 }}>
+      {!!error && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>}
+      {pending?.kind === "start" && <View style={{ flexDirection: "row", gap: 8 }}>
+        <ActivityIndicator color={C.indigo} />
+        <Text accessibilityLiveRegion="polite" style={{ color: C.muted }}>Đang bắt đầu lượt làm…</Text>
+      </View>}
+      {view.kind === "bank" && <>
+        <View style={{ alignSelf: "flex-start" }}>
+          <Action title="Lịch sử luyện tập" onPress={goToHistory} disabled={pending !== null} secondary />
+        </View>
+        <PracticeBank courseId={courseId} onStart={(quiz) => start(quiz.id)} startingQuizId={pending?.kind === "start" ? pending.id : undefined} />
+      </>}
+      {view.kind === "linkedResult" && attemptId && (
+        <Card style={{ maxWidth: 720, gap: 12 }}>
+          {error ? <Action title="Thử tải lại bài làm" onPress={() => openResult(attemptId, "progress")} secondary /> : (
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <ActivityIndicator color={C.indigo} />
+              <Text style={{ color: C.muted }}>Đang tải bài làm…</Text>
             </View>
-            <View
-              style={{ height: 7, backgroundColor: C.canvas, borderRadius: 8 }}
-            >
-              <View
-                style={{
-                  backgroundColor: C.indigo,
-                  width: `${(index / questions.length) * 100}%`,
-                  height: 7,
-                  borderRadius: 8,
-                }}
-              />
-            </View>
-            <Text
-              style={{
-                color: C.ink,
-                fontSize: 22,
-                lineHeight: 32,
-                fontWeight: "900",
-              }}
-            >
-              {questions[index].q}
-            </Text>
-            {questions[index].choices.map((choice, i) => (
-              <Pressable
-                key={i}
-                onPress={() => setSelected(i)}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 14,
-                  padding: 15,
-                  borderRadius: 14,
-                  borderWidth: selected === i ? 2 : 1,
-                  borderColor: selected === i ? C.indigo : C.stroke,
-                  backgroundColor: selected === i ? "#EEF0FF" : C.white,
-                }}
-              >
-                <Text style={{ width: 25, color: C.indigo, fontWeight: "900" }}>
-                  {"ABCD"[i]}
-                </Text>
-                <Text style={{ color: C.ink, fontSize: 14, flex: 1 }}>
-                  {choice}
-                </Text>
-              </Pressable>
-            ))}
-            <Action
-              title={
-                index === questions.length - 1 ? "Nộp bài" : "Câu tiếp theo →"
-              }
-              onPress={next}
-              disabled={selected === null}
-            />
-          </>
-        )}
-      </Card>
+          )}
+          <Action title="Về tiến độ" onPress={onOpenProgress} secondary />
+        </Card>
+      )}
+      {view.kind === "attempt" && <PracticeAttempt
+        key={view.attempt.id} attempt={view.attempt} token={token}
+        onExit={() => view.returnTo ? show(view.returnTo) : goToBank()}
+        onDiscard={() => show(view.returnTo ?? { kind: "bank" })}
+        setLeaveGuard={setLeaveGuard}
+        onFinished={(result) => {
+          if (attemptId) onOpenLinkedResult(result.id);
+          else show({ kind: "result", result, origin: "submitted" });
+        }}
+      />}
+      {view.kind === "history" && <PracticeHistory
+        token={token} openingId={pending?.kind === "result" ? pending.id : undefined}
+        onOpen={(id) => openResult(id, "history")} onBack={goToBank}
+      />}
+      {view.kind === "result" && <PracticeResultCard
+        key={view.result.id} result={view.result} origin={view.origin} starting={pending?.kind === "start"}
+        onReviewWrong={() => reviewWrong(view)} onAgain={(id) => start(id, view)}
+        onHistory={view.origin === "progress" ? onOpenProgress : goToHistory} onBack={goToBank}
+      />}
+    </View>
+  );
+}
+
+export default function Practice() {
+  const router = useRouter();
+  const { course_id, attempt_id } = useLocalSearchParams<{ course_id?: string | string[]; attempt_id?: string | string[] }>();
+  const courseId = Array.isArray(course_id) ? course_id[0] : course_id;
+  const attemptId = Array.isArray(attempt_id) ? attempt_id[0] : attempt_id;
+  const { token, demo } = useAuth();
+  const leaveGuard = useRef<PracticeNavigationGuard | null>(null);
+  const setLeaveGuard = useCallback((guard: PracticeNavigationGuard | null) => { leaveGuard.current = guard; }, []);
+
+  function interceptNavigation(open: () => void) {
+    if (leaveGuard.current) leaveGuard.current(open);
+    else open();
+  }
+
+  return (
+    <Shell interceptNavigation={interceptNavigation}>
+      <Heading sub="Tạo bộ câu hỏi theo môn và ôn lại theo nhịp của bạn.">Luyện tập ◈</Heading>
+      {demo || !token ? (
+        <Card style={{ gap: 12, maxWidth: 720 }}>
+          <Text style={{ color: C.muted }}>Đăng nhập để tạo bộ câu hỏi và lưu kết quả luyện tập.</Text>
+          <Action title="Đăng nhập / tạo tài khoản" onPress={() => router.push("/sign-in")} />
+        </Card>
+      ) : (
+        <PracticeWorkspace key={JSON.stringify([token, courseId, attemptId])} token={token} courseId={courseId} attemptId={attemptId}
+          onOpenBank={() => router.replace("/practice")} onOpenProgress={() => router.navigate("/progress")}
+          onOpenLinkedResult={(id) => router.replace({ pathname: "/practice", params: { attempt_id: id } })}
+          setLeaveGuard={setLeaveGuard} />
+      )}
     </Shell>
   );
 }

@@ -46,6 +46,17 @@ export class ApiError extends Error {
   }
 }
 
+type Authorization = {
+  access: (sessionId: string) => string;
+  renew: (sessionId: string, rejected: string) => Promise<string>;
+  expired: (sessionId: string, rejected: string) => void;
+};
+let authorization: Authorization | undefined;
+
+export function configureAuthorization(controller: Authorization) {
+  authorization = controller;
+}
+
 function getErrorMessage(detail: unknown, status: number): string {
   if (typeof detail === "string" && detail.trim()) return detail;
   if (Array.isArray(detail)) {
@@ -67,20 +78,33 @@ async function requestResponse(
   init?: RequestInit,
 ): Promise<Response> {
   const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
   if (init?.body && !(init.body instanceof FormData))
     headers["Content-Type"] = "application/json";
-  let response: Response;
-  try {
-    response = await fetch(`${URL_ROOT}${endpoint}`, {
-      ...init,
-      headers: { ...headers, ...init?.headers },
-    });
-  } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") throw error;
-    throw new Error(
-      "Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.",
-    );
+  async function send(access?: string | null) {
+    if (access) headers.Authorization = `Bearer ${access}`;
+    try {
+      return await fetch(`${URL_ROOT}${endpoint}`, {
+        cache: "no-store",
+        credentials: "omit",
+        ...init,
+        headers: { ...headers, ...init?.headers },
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") throw error;
+      throw new Error("Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.");
+    }
+  }
+  const access = token && authorization ? authorization.access(token) : token;
+  let response = await send(access);
+  if (token && authorization && access) {
+    authorization.access(token); // Discard responses from a previous account.
+    if (response.status === 401 && !init?.signal?.aborted) {
+      const renewed = await authorization.renew(token, access);
+      authorization.access(token);
+      response = await send(renewed);
+      authorization.access(token);
+      if (response.status === 401) authorization.expired(token, renewed);
+    }
   }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
@@ -98,9 +122,11 @@ export async function request<T>(
   init?: RequestInit,
 ): Promise<T> {
   const response = await requestResponse(endpoint, token, init);
-  return response.status === 204
+  const result = response.status === 204
     ? (undefined as T)
     : ((await response.json()) as T);
+  if (token && authorization) authorization.access(token);
+  return result;
 }
 
 export async function requestBlob(
@@ -109,7 +135,16 @@ export async function requestBlob(
   init?: RequestInit,
 ): Promise<Blob> {
   const response = await requestResponse(endpoint, token, init);
-  return response.blob();
+  const blob = await response.blob();
+  authorization?.access(token);
+  return blob;
+}
+
+export async function requestBytes(endpoint: string, sessionId: string, signal?: AbortSignal) {
+  const response = await requestResponse(endpoint, sessionId, { signal });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  authorization?.access(sessionId);
+  return bytes;
 }
 
 export async function uploadFile(

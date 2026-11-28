@@ -1,0 +1,200 @@
+AI Study Assistant · Hướng dẫn Colab Qwen AI Tutor V2
+
+1. Mở notebook và chạy các ô theo thứ tự
+
+   Tải qwen_tutor_auto_curated_v2.zip lên Google Drive cá nhân tại
+   MyDrive/AI Study Assistant/ai-training/datasets/. Mở
+   https://colab.research.google.com/, chọn File → Upload notebook và mở
+   qwen-sft-qlora.ipynb. Chọn Runtime → Change runtime type → T4 GPU.
+   Chỉ chạy notebook trên Colab. Trọng số và thư viện nằm trong runtime đó.
+   Giữ ai-training trong repo ở dạng sạch. Giữ dữ liệu đã duyệt, checkpoint
+   và kết quả đo trên Drive riêng hoặc D:\AIStudy_Artifacts.
+
+   • Đọc ô hướng dẫn. Notebook mặc định NEW_RUN, PROFILE = 'smoke',
+     DATA_MODE = 'AUTO_CURATED_PILOT' và PREFLIGHT_ONLY = True. Dùng
+     DATA_MODE = 'SAMPLE' để thử luồng kỹ thuật với dữ liệu mẫu 07A.
+     Có thể để RUN_ID trống để tạo mã mới. Lưu lại mã được in ra khi chạy.
+   • Chạy các ô theo thứ tự và cấp quyền gắn Drive khi Colab yêu cầu.
+     Notebook xác minh và tự chép các tệp hỗ trợ vào ổ tạm Colab.
+   • Ở ô môi trường, kiểm tra T4/CUDA, VRAM, RAM, đĩa tạm và phiên bản thư
+     viện. PyTorch CUDA từ 2.6 được giữ lại khi tương thích. Các thư viện
+     huấn luyện được cài trong Colab theo phiên bản đã ghim.
+   • Chạy ô thực thi để đọc số mẫu, số token tối đa, số token được giám sát
+     và số token bị mask của từng split. PREFLIGHT_ONLY kiểm tra tokenizer
+     đã ghim và dữ liệu rồi dừng trước khi tải trọng số hoặc huấn luyện.
+     Sau khi kiểm tra đạt, đặt PREFLIGHT_ONLY = False và đặt
+     CONFIRM_AUTO_CURATED_PILOT = True nếu chạy smoke hoặc full bằng ZIP
+     pilot. Chạy lại từ ô cài đặt. Đọc bước lưu trên Drive, loss và VRAM.
+
+2. Thử lưu rồi khôi phục trước khi huấn luyện chính thức
+
+   Smoke lên lịch hai bước optimizer và dừng sau bước đầu để ghi
+   checkpoint-1 lên Drive. Khi AUTO_VERIFY_SMOKE_RESUME = True, notebook
+   mở tiến trình Python mới để kiểm tra việc khôi phục trong cùng runtime.
+
+   Để thử mất runtime, đặt AUTO_VERIFY_SMOKE_RESUME = False ở lượt NEW_RUN.
+   Sau khi Drive có checkpoint-1 hoàn tất, có thể chạy hai dòng sau trong
+   ô riêng để chờ Drive đồng bộ trước khi chủ động ngắt phiên thử.
+
+   from google.colab import drive
+   drive.flush_and_unmount()
+
+   Mở runtime T4 mới, chạy lại các ô với cùng tệp nguồn, RUN_ID, PROFILE,
+   dữ liệu và cấu hình huấn luyện. Đặt PREFLIGHT_ONLY = False,
+   MODE = 'RESUME', RESUME_STEP = 1 và CONFIRM_OWN_CHECKPOINT = True. Chỉ
+   chấp nhận smoke resume khi notebook xác nhận global_step lúc khôi phục
+   bằng 1, optimizer và scheduler đã nạp đúng và global_step sau đó bằng 2.
+   Trong reports/resume-2-*.json, kiểm tra resume_proof có
+   restored_global_step = 1, first_update_from_step = 1 và verified_state
+   gồm optimizer, scheduler, scaler, rng. updates phải có bước cập nhật 2.
+
+   RESUME_STEP = None dùng bản hoàn tất mới nhất. Nếu bản đó gặp lỗi, đọc
+   thông báo, cất riêng thư mục bước xung đột ra ngoài checkpoints/ và chỉ
+   rõ bước dự phòng đã biết để thử lại. Giữ các thư mục cũ để đối chiếu.
+   RESUME dừng khi checkpoint, chế độ dữ liệu hoặc cấu hình không khớp.
+   Khi đổi chế độ, ZIP, split, tokenizer hoặc workflow, dùng NEW_RUN với
+   RUN_ID mới. Mã sft-20261126T075535Z-f360d06c thuộc V1 và chỉ dùng trong
+   V1_RUN_ID khi so sánh với V2. Workflow V1 có thể đọc checkpoint V1 khi
+   dataset, cấu hình và môi trường Colab khớp toàn bộ.
+
+   FULL V2 hỗ trợ chia phiên có chủ đích. Chọn PAUSE_AT_STEP là bước
+   optimizer tuyệt đối nằm trước bước cuối, ví dụ 25 nếu lịch có hơn 25
+   bước. Lượt chạy dừng sau khi xác minh checkpoint trên Drive. Để tiếp
+   tục dùng MODE = 'RESUME', PROFILE = 'full', đúng RUN_ID, cấu hình cũ,
+   CONFIRM_OWN_CHECKPOINT = True và đặt PAUSE_AT_STEP thành bước mới hoặc
+   None để chạy tới cuối. Nếu phiên bị ngắt, dùng checkpoint hoàn tất mới
+   nhất. Các bước sau checkpoint gần nhất có thể được chạy lại.
+
+3. Sao lưu checkpoint
+
+   Mỗi checkpoint được ghi ở ổ tạm Colab trước. Sau đó notebook sao chép
+   sang vùng tạm trên Drive, đối chiếu kích thước và SHA-256, rồi đánh dấu
+   hoàn tất bằng tệp COMPLETE. Dùng một runtime ghi cho mỗi RUN_ID. Giữ
+   nguyên tên các thư mục checkpoint trong MyDrive/AI Study Assistant/
+   ai-training/sft/<RUN_ID>/checkpoints/. Sau mỗi lần lưu thành công, hệ
+   thống giữ hai checkpoint hợp lệ gần nhất khi có đủ hai bản. Số liệu
+   kiểm tra lượt nằm trong reports/ và adapter cuối nằm trong adapter/.
+   FULL V2 lưu và đánh giá tại ranh giới mỗi epoch, ngoài checkpoint theo
+   bước. Adapter cuối lấy từ bước có validation loss thấp nhất. Báo cáo
+   ghi loss theo epoch, bước được chọn và bước kết thúc. Bản adapter
+   ứng viên chọn từ validation lưu riêng để tiếp tục đúng sau khi mất phiên.
+
+   Dung lượng trống do ổ Drive báo là điều kiện kiểm tra trước khi ghi.
+   Đối chiếu thêm hạn mức tài khoản Drive trước khi chạy dài. Nếu gặp lỗi
+   sao chép, kiểm tra hạn mức và kết nối rồi dùng checkpoint đã hoàn tất.
+   Bản sao đang dở không dùng được. Chỉ khôi phục checkpoint đáng tin cậy
+   do nhóm tự tạo. SHA-256 kiểm tra tính toàn vẹn tệp.
+
+4. Dữ liệu và đánh giá sau smoke
+
+   AUTO_CURATED_PILOT. Đưa qwen_tutor_auto_curated_v2.zip lên
+   MyDrive/AI Study Assistant/ai-training/datasets/. Điền tên ZIP vào
+   DATASET_ZIP. ZIP chứa train.jsonl, validation.jsonl, test.jsonl,
+   manifest.json, evaluation.jsonl, ATTRIBUTION.txt và các giấy phép
+   tương ứng. Manifest schema_version 2 ghi data_mode, seed 42, số dòng
+   từng split, evaluation_cases và SHA-256 của mọi tệp nội dung. Trình
+   huấn luyện xác minh checksum, còn trình đánh giá đọc ca độc lập từ
+   entry riêng. Giữ ZIP để RESUME dùng đúng fingerprint.
+
+   Dùng AUTO_CURATED_PILOT cho thử nghiệm. Cả smoke và full đều cần bật
+   CONFIRM_AUTO_CURATED_PILOT. Chỉ đặt PROFILE = 'full' khi smoke và
+   resume đạt trên GPU thật.
+
+   HUMAN_APPROVED. Sau khi kiểm duyệt và xuất theo mục 5, dùng validator
+   và bộ chia theo source_group theo RUNBOOK.txt. Đặt ba split trong
+   MyDrive/AI Study Assistant/ai-training/datasets/<DATASET_FOLDER>/.
+   Điền DATASET_FOLDER và bật CONFIRM_REVIEWED_DATA. Giữ nguyên ba tệp
+   của một lượt để fingerprint còn khớp khi resume.
+
+   Cả hai chế độ kiểm tra nhãn assistant và độ dài của mọi mẫu trước khi
+   mở model. Mẫu quá dài làm preflight dừng để xử lý dữ liệu. Test được
+   kiểm tra tính phù hợp với tokenizer và giữ riêng khỏi train/validation.
+
+   EVALUATE_ONLY dùng PREFLIGHT_ONLY = False, RUN_ID của adapter FULL V2
+   và V1_RUN_ID = 'sft-20261126T075535Z-f360d06c'. Giữ DATASET_ZIP đã dùng
+   lúc huấn luyện V2. Mặc định EVAL_MAX_NEW_TOKENS = 384 cho cả ba mô hình.
+   Tám ca 07A là hồi quy riêng. Bộ độc lập trong ZIP dùng cho đánh giá cuối.
+   Kết quả từng ca được lưu vào evaluation/<EVAL_SESSION>/ trên Drive.
+   Nếu hết phiên, chạy lại cùng EVAL_SESSION, hai mã lượt, ZIP, cấu hình
+   và loại runtime để tiếp tục ca chưa đo. Một phiên đánh giá dùng một
+   runtime tại một thời điểm. Đổi cấu hình thì đặt EVAL_SESSION mới.
+   Dùng manifest.json trong thư mục đó để so sánh độ chính xác, tuân thủ
+   yêu cầu, JSON Practice, tín hiệu bám nguồn, độ dài, latency và VRAM.
+   Các kết luận về chất lượng sư phạm hoặc bịa thông tin ngoài kiểm tra
+   xác định cần đánh giá thủ công. Để chạy so sánh cặp kiểu V1, bỏ V1_RUN_ID.
+
+   Có thể đọc lại điểm kiểm tra Practice từ JSONL baseline đã tải về bằng
+   python ai-training/evaluate.py assess 'D:\AIStudy_Artifacts\baseline\TEN_LUOT.jsonl'
+
+   Smoke với tập mẫu kiểm tra luồng lưu và khôi phục. Trước khi dùng
+   PROFILE = 'full', chạy smoke riêng với dữ liệu đã chọn và độ dài dự
+   kiến. Mặc định smoke dùng 1024 token. Thử 2048 nếu đủ bộ nhớ, hoặc chọn
+   1536 hay 1024 cho lượt mới khi cần. Chọn 2 hoặc 3 epoch theo validation.
+   Chỉ mở cấu hình đầy đủ sau khi smoke và resume đạt trên GPU thật. Việc
+   chuẩn bị này kết thúc trước lần huấn luyện đó.
+
+5. Xuất bộ dữ liệu sau khi duyệt
+
+   Một người có thể duyệt nội dung và sư phạm, ngôn ngữ và quyền sử dụng
+   trong cùng một dòng. Điền mã hoặc tên của bạn vào reviewer. Ghi quyết định
+   cho từng tiêu chí trong content_review, language_review và rights_review.
+   Đặt review_status = APPROVED khi cả ba tiêu chí đạt và có căn cứ về
+   quyền sử dụng. Nếu cần sửa hoặc loại, chọn NEEDS_REVISION hoặc REJECTED
+   và ghi lý do ở review_notes. CSV cũ với ba cột người duyệt vẫn dùng được,
+   kể cả khi cả ba cột ghi cùng một người thực tế.
+
+   Người duyệt quyền điền rights_license và rights_evidence. Dùng URL HTTPS
+   trỏ tới tài liệu cụ thể hoặc internal:relative/path.txt#REF-ID. Tệp nội bộ
+   phải là văn bản UTF-8 tối đa 1 MiB nằm trong thư mục CSV hoặc thư mục con.
+   Mã hồ sơ phân biệt chữ hoa, chữ thường và phải có trong tệp. Kiểm tra nội
+   dung bằng chứng và phạm vi sử dụng trước khi ghi quyết định. Đối chiếu
+   nguồn và kết quả tự động trong bảng để hỗ trợ bước này.
+
+   Lưu sheet Duyet_40_mau thành CSV UTF-8 với dấu phẩy. Dùng bảng solo cùng
+   JSONL review01. Nếu chỉnh hội thoại hoặc thông tin nguồn, đồng bộ hai
+   tệp và duyệt lại dòng tương ứng trước khi xuất.
+
+   python ai-training/export_reviewed.py --draft 'D:\AIStudy_Artifacts\datasets\qwen_tutor_bootstrap40_review01_draft.jsonl' --review 'D:\AIStudy_Artifacts\datasets\qwen_tutor_bootstrap40_solo_review.csv' --output 'D:\AIStudy_Artifacts\datasets\qwen_tutor_bootstrap40_approved.jsonl'
+
+   Cổng yêu cầu toàn bộ dòng trong lô khớp ID, nội dung và provenance, có
+   đủ trạng thái APPROVED, giấy phép và bằng chứng. Dùng tệp đầu ra đã
+   duyệt cho lệnh split. Lệnh validate vẫn dùng được với bản nháp.
+
+6. Tạo lại phần runtime trong notebook khi đổi mã nguồn
+
+   Dành cho người bảo trì. Chạy từ thư mục gốc repo bằng PowerShell sau
+   khi sửa một tệp hỗ trợ. Gói chỉ lấy chín tệp theo danh sách, gồm mẫu
+   smoke, benchmark 07A và mã đọc bộ đánh giá V2. ZIP pilot được đọc từ Drive.
+
+@'
+import base64, gzip, hashlib, io, json, textwrap
+from pathlib import Path
+
+root = Path('ai-training')
+names = ('model-config.json', 'train_sft.py', 'dataset.py', 'checkpoint.py',
+         'dataset.sample.jsonl', 'evaluate.py', 'benchmark.py', 'benchmark.vi.jsonl', 'benchmark_v2.py')
+files = {name: (root / name).read_bytes() for name in sorted(names)}
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+wire = json.dumps({name: base64.b64encode(data).decode('ascii') for name, data in files.items()},
+                  separators=(',', ':')).encode('utf-8')
+buffer = io.BytesIO()
+with gzip.GzipFile(filename='', mode='wb', fileobj=buffer, mtime=0) as archive:
+    archive.write(wire)
+payload = buffer.getvalue()
+hashes = {name: digest(data) for name, data in files.items()}
+lines = ['# Generated by the recipe in RUNBOOK-07B.txt.',
+         f'EMBEDDED_RUNTIME_SHA256 = {digest(payload)!r}',
+         'EMBEDDED_RUNTIME_FILE_SHA256 = ' + json.dumps(hashes, indent=4),
+         'EMBEDDED_RUNTIME_B64 = (']
+lines.extend(f'    {chunk!r}' for chunk in textwrap.wrap(base64.b64encode(payload).decode('ascii'), 88))
+lines.append(')')
+path = root / 'qwen-sft-qlora.ipynb'
+notebook = json.loads(path.read_text(encoding='utf-8'))
+cell = next(cell for cell in notebook['cells'] if cell['id'] == 'embedded-runtime')
+cell['source'] = ('\n'.join(lines) + '\n').splitlines(keepends=True)
+path.write_text(json.dumps(notebook, indent=1, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
+print(digest(payload), len(files))
+'@ | python -B -

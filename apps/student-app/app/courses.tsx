@@ -2,17 +2,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect, useRouter } from "expo-router";
 import { ActivityIndicator, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { Shell } from "../src/components/shell";
-import { Action, Card, Heading, Pill } from "../src/components/ui";
+import { Action, Card, Field, Heading, Pill } from "../src/components/ui";
 import { CourseForm } from "../src/components/course-form";
 import { C } from "../src/theme/tokens";
 import { sampleCourses } from "../src/data/demo";
 import { type Course } from "../src/lib/api";
 import { courseApi, courseErrorMessage, type CourseInput } from "../src/lib/courses";
 import { useAuth } from "../src/lib/auth";
+import { loadWithTimeout } from "../src/lib/load";
+import { normalizeSearchText } from "../src/lib/search";
 
 export default function Courses() {
   const { token, demo } = useAuth();
   const [courses, setCourses] = useState<Course[]>([]);
+  const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [loading, setLoading] = useState(!demo);
   const [error, setError] = useState("");
@@ -32,7 +35,7 @@ export default function Courses() {
     pendingLoad.current = controller;
     setLoading(true);
     setError("");
-    courseApi.list(token, controller.signal)
+    loadWithTimeout((signal) => courseApi.list(token, signal), controller.signal)
       .then((data) => { if (!controller.signal.aborted) setCourses(data); })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) setError(courseErrorMessage(err));
@@ -41,6 +44,7 @@ export default function Courses() {
   }, [token, demo]);
   useEffect(() => {
     setCourses([]);
+    setQuery("");
     setAdding(false);
     setSuccess("");
     setError("");
@@ -53,12 +57,10 @@ export default function Courses() {
     if (!token) throw new Error("Vui lòng đăng nhập để tạo môn học.");
     const created = await courseApi.create(input, token);
     if (activeToken.current !== token) return;
-    pendingLoad.current?.abort();
-    setLoading(false);
     setCourses((old) => [created, ...old.filter((c) => c.id !== created.id)]);
     setAdding(false);
-    setError("");
     setSuccess("Đã tạo môn học.");
+    refresh();
   }
   const list = demo
     ? sampleCourses.map((c) => ({ ...c, description: "", created_at: "" }))
@@ -69,6 +71,8 @@ export default function Courses() {
         progress: 0,
         detail: c.subject,
       }));
+  const search = normalizeSearchText(query);
+  const matches = search ? list.filter((course) => normalizeSearchText(course.title).includes(search)) : list;
   return (
     <Shell>
       <Heading sub="Mỗi môn học là một thế giới nhỏ để khám phá.">
@@ -88,6 +92,9 @@ export default function Courses() {
       {adding && !demo && (
         <CourseForm onSave={add} onCancel={() => setAdding(false)} />
       )}
+      <View style={{ marginTop: 12 }}>
+        <Field placeholder="Tìm môn học theo tên" value={query} onChangeText={setQuery} />
+      </View>
       {!!success && !demo && (
         <Text accessibilityLiveRegion="polite" style={{ marginTop: 12, color: C.indigo }}>{success}</Text>
       )}
@@ -103,10 +110,10 @@ export default function Courses() {
           <Action title="Thử tải lại" onPress={refresh} secondary disabled={loading} />
         </Card>
       )}
-      {!demo && !loading && !error && !courses.length && (
+      {(!loading || demo) && !error && matches.length === 0 && (
         <Card style={{ marginTop: 18 }}>
           <Text style={{ color: C.muted }}>
-            Chưa có môn học nào. Hãy tạo môn đầu tiên của bạn.
+            {search ? "Không tìm thấy môn học phù hợp." : "Chưa có môn học nào. Hãy tạo môn đầu tiên của bạn."}
           </Text>
         </Card>
       )}
@@ -118,7 +125,7 @@ export default function Courses() {
           marginTop: 20,
         }}
       >
-        {list.map((course, i) => (
+        {(!loading || demo) && !error && matches.map((course, i) => (
           <Pressable
             key={course.id}
             accessibilityRole="button"

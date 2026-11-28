@@ -1,5 +1,5 @@
 import type { DocumentPickerAsset } from "expo-document-picker";
-import { ApiError, baseUrl, request, requestBlob, type Document } from "./api";
+import { ApiError, request, requestBlob, requestBytes, type Document } from "./api";
 
 export const documentTypes = [
   "application/pdf",
@@ -93,15 +93,13 @@ export async function openNativeDocument(
   const name = `${Array.from(sanitized.slice(0, dot)).slice(0, 60).join("")}${sanitized.slice(dot)}`;
   const file = new File(folder, name);
   try {
-    folder.create();
-    await File.downloadFileAsync(`${baseUrl}${downloadPath(document.id)}`, file, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal,
-    });
+    const bytes = await requestBytes(downloadPath(document.id), token, signal);
     if (signal?.aborted) {
-      folder.delete();
       return;
     }
+    folder.create();
+    file.create();
+    file.write(bytes);
     await sharing.shareAsync(file.uri, {
       mimeType: document.media_type,
       dialogTitle: "Mở hoặc lưu tài liệu",

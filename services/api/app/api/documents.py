@@ -119,16 +119,20 @@ async def upload_document(
     return document
 
 
-@router.get('/documents/{document_id}/download', tags=['documents'])
-def download_document(document_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    document = own_document(db, user, document_id)
+def readable_document_path(document: Document) -> Path:
     filepath = Path(get_settings().upload_dir).resolve() / document.storage_key
     try:
         if not filepath.is_file():
             raise HTTPException(status_code=404, detail='Không tìm thấy file trên máy chủ')
     except OSError as exc:
         raise HTTPException(status_code=503, detail='Không đọc được file. Vui lòng thử lại') from exc
-    return FileResponse(path=filepath, filename=document.original_name, media_type=document.media_type)
+    return filepath
+
+
+@router.get('/documents/{document_id}/download', tags=['documents'])
+def download_document(document_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    document = own_document(db, user, document_id)
+    return FileResponse(path=readable_document_path(document), filename=document.original_name, media_type=document.media_type)
 
 
 @router.delete('/documents/{document_id}', status_code=204, tags=['documents'])

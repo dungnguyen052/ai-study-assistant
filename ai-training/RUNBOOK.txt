@@ -1,0 +1,72 @@
+AI Study Assistant · Hướng dẫn vận hành TASK 07A
+
+1. Chạy baseline trên Colab
+
+   Mở https://colab.research.google.com/ và chọn File → Upload notebook.
+   Tải qwen-baseline.ipynb lên. Chọn Runtime → Change runtime type → T4 GPU,
+   kết nối runtime Colab và chạy các ô từ trên xuống dưới.
+
+   • Khi ô nhập tệp yêu cầu, chọn đồng thời model-config.json và
+     benchmark.vi.jsonl trong cùng thư mục với notebook.
+   • Chạy ô kiểm tra GPU, CUDA, VRAM trống, RAM và ổ đĩa. Ô này cài thư viện
+     đã ghim vào Colab và giữ PyTorch CUDA có sẵn khi tương thích. Nếu cần
+     tạo runtime Colab sạch, chạy lại từ ô nhập tệp.
+   • Chạy ô nạp checkpoint Qwen theo revision, rồi chạy ô sinh phản hồi.
+     Trọng số tải vào cache Colab và suy luận chạy ngay trên GPU đó.
+     Notebook ghi phản hồi, số token, thời gian sinh và VRAM đỉnh thực đo.
+   • Chạy ô xuất kết quả. Giữ cả JSONL và manifest JSON của cùng lượt chạy.
+     Đặt COPY_TO_DRIVE = True trong ô cuối rồi chạy ô đó nếu muốn lưu vào
+     MyDrive/AI Study Assistant/ai-training/baseline.
+     Có thể tải hai tệp về máy qua bảng Files của Colab.
+
+   Kiểm tra đủ kết quả cho tám case trước khi ghi BASELINE PASS. Chấm chất
+   lượng là bước riêng. Mỗi case có đáp án tham chiếu và rubric 0–2 trong JSONL.
+   Giữ notebook trong repo ở dạng sạch. Lưu kết quả, dataset thật, cache và
+   checkpoint ở D:\AIStudy_Artifacts hoặc Drive riêng của nhóm.
+
+   Nguồn tham chiếu
+   https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507
+   https://huggingface.co/docs/transformers/main/en/quantization/bitsandbytes
+   https://research.google.com/colaboratory/faq.html
+
+2. Kiểm tra và chia dữ liệu
+
+   Chạy từ thư mục gốc repo với Python 3.12. Validator dùng thư viện chuẩn.
+
+   python ai-training/dataset.py validate ai-training/dataset.sample.jsonl
+   python ai-training/dataset.py validate 'D:\AIStudy_Artifacts\datasets\curated.jsonl'
+   python ai-training/dataset.py split 'D:\AIStudy_Artifacts\datasets\curated.jsonl' --output-dir 'D:\AIStudy_Artifacts\datasets\split-v1' --seed 42 --ratios 0.8 0.1 0.1
+   python ai-training/dataset.py validate --cross-splits 'D:\AIStudy_Artifacts\datasets\split-v1\train.jsonl' 'D:\AIStudy_Artifacts\datasets\split-v1\validation.jsonl' 'D:\AIStudy_Artifacts\datasets\split-v1\test.jsonl'
+
+   curated.jsonl là đầu vào do nhóm chuẩn bị. Mỗi dòng là một đối tượng UTF-8
+   với id, topic, task_type, source_group, source_permission, license và messages.
+   Ghi nguồn cấp phép có thể kiểm tra. Các đoạn trích, bản diễn đạt và câu hỏi
+   từ cùng tài liệu hoặc phiên bản của tài liệu cần cùng source_group.
+   Dùng mẫu trong repo để luyện quy trình. Giữ benchmark ngoài tập SFT.
+   Phát hiện near-duplicate và thông tin nhạy cảm là bộ lọc sơ bộ. Đọc duyệt
+   nội dung và quyền sử dụng trước khi đưa dữ liệu thật lên Colab hoặc Drive.
+
+3. So sánh các lượt chạy
+
+   python ai-training/benchmark.py validate
+   python ai-training/benchmark.py rubric
+   python ai-training/benchmark.py compare 'D:\AIStudy_Artifacts\baseline\TEN_LUOT.jsonl'
+
+   Khi có các lượt mới, truyền một tệp JSONL cho mỗi cấu hình base,
+   fine_tuned, base_rag và fine_tuned_rag vào cùng lệnh compare.
+   Dùng cùng bộ case và ghi lại revision, thiết bị, cấu hình sinh và nguồn đã
+   truy xuất. Ghi điểm người chấm vào human_scores theo tên tiêu chí trong
+   rubric. Trường kiểm tra JSON Practice chỉ xác nhận cấu trúc, còn
+   đáp án đúng về nội dung cần đối chiếu theo rubric. Khi đánh giá RAG, đăng ký
+   các nguồn thử riêng trong bộ case và ghi IDs đoạn thực sự được truy xuất.
+
+4. Chuẩn bị cho 07B
+
+   Dùng cấu hình SFT + QLoRA trong model-config.json làm điểm xuất phát cho T4.
+   Trước lúc huấn luyện, xác minh template, vùng token tính loss và một bước
+   forward/backward/optimizer ở batch 1 trên tập thử nhỏ. Đo VRAM đỉnh và kiểm
+   tra loss hữu hạn. Nếu thiếu bộ nhớ, giảm độ dài 2048 xuống 1536 rồi 1024
+   và thử lại trước khi chọn cấu hình. Chọn số epoch theo validation và giữ
+   tập test cho lần đánh giá cuối. Trạng thái cấu hình hiện là unverified.
+
+   https://huggingface.co/docs/peft/en/developer_guides/quantization

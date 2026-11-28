@@ -1,4 +1,4 @@
-﻿import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
+﻿import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { Shell } from "../../src/components/shell";
@@ -6,11 +6,13 @@ import { Action, Card, Heading, Label, Pill } from "../../src/components/ui";
 import { CourseForm } from "../../src/components/course-form";
 import { DocumentPanel } from "../../src/components/document-panel";
 import { NotePanel } from "../../src/components/note-panel";
+import { StudyTaskPanel } from "../../src/components/study-task-panel";
 import { C } from "../../src/theme/tokens";
 import { sampleCourses } from "../../src/data/demo";
 import { useAuth } from "../../src/lib/auth";
 import { ApiError, type Course } from "../../src/lib/api";
 import { courseApi, courseErrorMessage, type CourseInput } from "../../src/lib/courses";
+import { loadWithTimeout } from "../../src/lib/load";
 
 export default function CourseSpace() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -60,7 +62,7 @@ export default function CourseSpace() {
     pendingLoad.current = controller;
     setLoading(true);
     setLoadError("");
-    courseApi.get(id, token, controller.signal)
+    loadWithTimeout((signal) => courseApi.get(id, token, signal), controller.signal)
       .then((data) => { if (!controller.signal.aborted) setLiveCourse(data); })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
@@ -163,6 +165,7 @@ export default function CourseSpace() {
             </Text>
             {!demo && !editing && !confirmDelete && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+                <Action title="Luyện tập môn này" onPress={() => router.push({ pathname: "/practice", params: { course_id: id } })} disabled={loading} />
                 <Action title="Chỉnh sửa môn học" onPress={() => { setEditing(true); setSuccess(""); }} disabled={loading} />
                 <Action title="Xóa môn học" onPress={() => { setConfirmDelete(true); setDeleteError(""); setSuccess(""); }} secondary disabled={loading} />
               </View>
@@ -176,7 +179,7 @@ export default function CourseSpace() {
             <Card tint={C.softPeach} style={{ gap: 12, marginBottom: 16 }}>
               <Label>Xác nhận xóa “{course.title}”?</Label>
               <Text style={{ color: C.ink, lineHeight: 22 }}>
-                Môn học sẽ bị xóa và không thể khôi phục. Tài liệu, tệp đã tải lên và ghi chú vẫn được giữ trong Thư viện và Ghi chú, nhưng sẽ không còn liên kết với môn học này.
+                Môn học sẽ bị xóa vĩnh viễn. Tài liệu, ghi chú, nhiệm vụ và bộ câu hỏi được giữ lại và bỏ liên kết môn. Lịch sử luyện tập vẫn giữ thông tin lúc làm bài.
               </Text>
               {!!deleteError && <Text accessibilityRole="alert" style={{ color: C.danger }}>{deleteError}</Text>}
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
@@ -185,6 +188,10 @@ export default function CourseSpace() {
               </View>
             </Card>
           )}
+          {!demo && (
+            <StudyTaskPanel key={`tasks:${id}`} courseId={id} disabled={deleting}
+              courses={{ status: "ready", data: [course] }} onRetryCourses={refresh} />
+          )}
           <DocumentPanel key={id} courseId={id} disabled={deleting} />
           <NotePanel key={`notes:${id}`} courseId={id} disabled={deleting} />
           <Card tint={C.softPeach} style={{ minHeight: 155, marginTop: 19, marginBottom: 19, justifyContent: "space-between" }}>
@@ -192,23 +199,6 @@ export default function CourseSpace() {
             <Text style={{ fontWeight: "900", color: C.ink, fontSize: 21 }}>“Đi từng bước nhỏ, rồi bạn sẽ đi rất xa.”</Text>
             <Text style={{ fontSize: 24, alignSelf: "flex-end" }}>🌱 📖</Text>
           </Card>
-          <Label>Góc học tập</Label>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 16 }}>
-            {[
-              { title: "Tài liệu", desc: "Tải lên và sắp xếp", path: "/documents", bg: "#E7ECFF", sign: "▣" },
-              { title: "Ghi chú", desc: "Lưu điều quan trọng", path: "/notes", bg: "#E6F5E9", sign: "✎" },
-              { title: "Luyện tập", desc: "Một chút thử thách", path: "/practice", bg: "#FFF0CD", sign: "◈" },
-              { title: "Trợ lý AI", desc: "Sẽ phát triển ở giai đoạn AI", path: "/tutor", bg: "#F9E2DC", sign: "✧" },
-            ].map((item) => (
-              <Pressable key={item.title} accessibilityRole="button" disabled={deleting} onPress={() => router.push(!demo && (item.path === "/documents" || item.path === "/notes") ? { pathname: item.path, params: { course_id: id } } : item.path as Href)} style={{ width: "47%", flexGrow: 1, backgroundColor: item.bg, padding: 18, borderRadius: 17, minHeight: 118, justifyContent: "space-between" }}>
-                <Text style={{ fontSize: 29, color: C.indigo }}>{item.sign}</Text>
-                <View>
-                  <Text style={{ color: C.ink, fontSize: 16, fontWeight: "900" }}>{item.title} ↗</Text>
-                  <Text style={{ color: C.muted, fontSize: 11, marginTop: 4 }}>{item.desc}</Text>
-                </View>
-              </Pressable>
-            ))}
-          </View>
         </>
       )}
     </Shell>

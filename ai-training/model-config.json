@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "model": {
+    "id": "Qwen/Qwen3-4B-Instruct-2507",
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+    "license": "Apache-2.0"
+  },
+  "baseline": {
+    "compute_dtype": "float16",
+    "quant_type": "nf4",
+    "double_quant": true,
+    "max_input_tokens": 2048,
+    "max_new_tokens": 256,
+    "do_sample": false,
+    "seed": 42,
+    "min_free_vram_gib": 6,
+    "min_available_ram_gib": 6,
+    "min_free_disk_gib": 18
+  },
+  "sft_qlora_proposal": {
+    "status": "unverified",
+    "hardware": "Colab Tesla T4 14.56 GiB",
+    "load_in_4bit": true,
+    "quant_type": "nf4",
+    "double_quant": true,
+    "compute_dtype": "float16",
+    "fp16": true,
+    "bf16": false,
+    "lora_rank": 16,
+    "lora_alpha": 32,
+    "target_modules": "all-linear",
+    "max_sequence_length": 2048,
+    "sequence_length_fallbacks": [1536, 1024],
+    "micro_batch_size": 1,
+    "gradient_accumulation_steps": 8,
+    "learning_rate": 0.0001,
+    "epoch_candidates": [2, 3],
+    "gradient_checkpointing": true,
+    "packing": false,
+    "optimizer": "paged_adamw_8bit"
+  },
+  "future_rag": {
+    "embedding_model_id": "intfloat/multilingual-e5-small",
+    "store": "PostgreSQL"
+  }
+}

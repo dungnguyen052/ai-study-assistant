@@ -1,0 +1,2 @@
+# Preserve byte-for-byte hashes for source embedded in the training notebooks.
+* -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

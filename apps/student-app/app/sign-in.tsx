@@ -13,7 +13,7 @@ import { useAuth } from "../src/lib/auth";
 
 export default function SignIn() {
   const router = useRouter();
-  const { login, register, viewDemo } = useAuth();
+  const { login, register, viewDemo, message } = useAuth();
   const [creating, setCreating] = useState(false);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -80,7 +80,7 @@ export default function SignIn() {
               onChangeText={setPassword}
               secureTextEntry
             />
-            {!!error && <Text style={{ color: C.danger }}>{error}</Text>}
+            {!!(error || message) && <Text style={{ color: C.danger }}>{error || message}</Text>}
             <Action
               title={
                 loading
@@ -103,6 +103,7 @@ export default function SignIn() {
             />
             <Action
               title="Xem giao diện mẫu không cần đăng nhập"
+              disabled={loading}
               secondary
               onPress={() => {
                 viewDemo();
@@ -110,18 +111,6 @@ export default function SignIn() {
               }}
             />
           </Card>
-          <Text
-            style={{
-              textAlign: "center",
-              fontSize: 12,
-              lineHeight: 19,
-              color: C.muted,
-            }}
-          >
-            Phiên đăng nhập hiện lưu trong bộ nhớ ứng dụng; đóng ứng dụng có thể
-            cần đăng nhập lại. Bảo mật phiên và làm mới token sẽ được bổ sung
-            trước khi phát hành.
-          </Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
