@@ -11,6 +11,7 @@ const navigation = [
   { label: 'Tài liệu', icon: '▣', path: '/documents' },
   { label: 'Ghi chú', icon: '✎', path: '/notes' },
   { label: 'Luyện tập', icon: '◈', path: '/practice' },
+  { label: 'Gia sư AI', icon: '✦', path: '/tutor' },
   { label: 'Tiến độ', icon: '▥', path: '/progress' },
   { label: 'Hồ sơ', icon: '◉', path: '/profile' },
 ];
