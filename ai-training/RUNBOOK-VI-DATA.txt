@@ -1,0 +1,108 @@
+AI Study Assistant · Dữ liệu gia sư tiếng Việt (VI-DATA)
+
+Mục tiêu: dữ liệu train khớp đúng cách tutor_engine gọi model lúc chạy thật, chủ yếu
+tiếng Việt, đáp số được kiểm chứng tự động, và người thật duyệt trước khi train.
+Mọi đầu ra nằm ngoài repo, ví dụ D:\AIStudy_Artifacts\datasets\. Chạy từ thư mục gốc repo.
+
+0. Vì sao làm lại dữ liệu
+
+   - Bộ qwen_tutor_final có khoảng 92% mẫu tiếng Anh (GSM8K) và câu trả lời cụt kiểu
+     "Answer: 36". Model fine-tune đạt 54% so với 82% của Base trên holdout 28 câu.
+   - Lúc chạy, tutor_engine gửi system prompt ngắn theo chế độ và lượt user là JSON
+     {"question", "student_attempt", ...}. Dữ liệu cũ dùng prompt khác nên không khớp.
+   - Chế độ hint không gọi model (luôn trả SAFE_HINT), nên không sinh dữ liệu hint.
+
+   Bốn loại mẫu được sinh, đều đúng định dạng runtime:
+   explanation       system = control explain, trả lời từng bước, kết thúc "Đáp số: ...".
+   error_correction  system = control correct, chỉ ra bước sai đầu tiên, sửa, đáp số đúng.
+   practice_mcq      system = control practice, JSON QuestionWrite giữ nguyên prompt và
+                     explanation của đề đã kiểm chứng, đúng một phương án trùng đáp án.
+   grounded_qa /     system = control có học liệu, JSON {"quotes":[...]} trích nguyên văn
+   grounded_refusal  từ nguồn, hoặc {"quotes":[]} khi nguồn không có thông tin.
+
+1. Sinh dữ liệu theo quy tắc (máy cá nhân, không cần GPU, vài giây)
+
+   python -B -X utf8 ai-training/vi_tutor_synth.py generate --output-dir 'D:\AIStudy_Artifacts\datasets\vi-synth-v1' --problems 240 --notices 120 --seed 42
+
+   Kết quả: drafts.jsonl, review.csv, PROVENANCE.txt, summary.json.
+   Mặc định 1.080 mẫu: 240 bài toán x 3 chế độ + 120 thông báo môn học x 3 mẫu
+   (2 câu trả lời được có trích dẫn, 1 câu phải từ chối). Mỗi nhóm nguồn có 3 mẫu để
+   dataset.py split chia các loại mẫu cân bằng giữa train/validation/test.
+   Tám dạng toán: mua sắm, giảm giá, chia tỉ lệ, chu vi/diện tích, chuyển động,
+   trung bình cộng, phương trình bậc nhất, lãi đơn. Đáp số tính bằng số hữu tỉ chính xác.
+   Muốn thêm dữ liệu khác thì đổi --seed và thư mục đầu ra.
+
+2. Việt hóa GSM8K bằng Qwen3 trên Kaggle (tùy chọn, cần GPU)
+
+   - Import ai-training/qwen-vi-gsm-draft-kaggle.ipynb vào Kaggle. Settings: GPU T4 x2,
+     Internet On. Không cần secret.
+   - Đặt START, LIMIT (mặc định 150 bài/phiên). Phiên sau tăng START thêm LIMIT.
+   - Tải gsm_vi_drafts_<START>.jsonl từ tab Output về máy rồi chạy:
+
+   python -B -X utf8 ai-training/vi_tutor_synth.py from-gsm 'D:\AIStudy_Artifacts\raw\gsm_vi_drafts_0.jsonl' 'D:\AIStudy_Artifacts\raw\gsm_vi_drafts_150.jsonl' --output-dir 'D:\AIStudy_Artifacts\datasets\vi-gsm-v1' --model Qwen/Qwen3-14B
+
+   Lệnh chỉ giữ mẫu: đã Việt hóa, đáp số khớp đáp án gốc GSM8K, lời giải sai có kết quả
+   khác đáp số đúng, các bước trước bước sai giống lời giải đúng, không gần trùng.
+   summary.json liệt kê số mẫu bị loại theo từng lý do.
+
+3. Kiểm tra bất kỳ tệp nào theo định dạng runtime
+
+   python -B -X utf8 ai-training/vi_tutor_synth.py check 'D:\AIStudy_Artifacts\datasets\vi-synth-v1\drafts.jsonl'
+   python -B -X utf8 ai-training/dataset.py validate 'D:\AIStudy_Artifacts\datasets\vi-synth-v1\drafts.jsonl'
+
+4. Duyệt bằng người (bắt buộc trước khi train)
+
+   Mở review.csv bằng Excel (UTF-8). Với mỗi dòng, đọc user_1 (đề/JSON) và assistant_1.
+   Điền reviewer = tên thật của bạn. Đặt content_review, language_review, rights_review
+   = APPROVED khi đạt, rồi review_status = APPROVED. Nếu chưa đạt: NEEDS_REVISION hoặc
+   REJECTED và ghi lý do ở review_notes. Không sửa các cột system, user_1, assistant_1
+   trong CSV; muốn sửa nội dung thì sửa ở nguồn, sinh lại và duyệt lại.
+
+   Tiêu chí nội dung
+   - Đề có nghĩa, số liệu hợp lý, không mơ hồ; đáp số đúng.
+   - explanation: các bước đúng thứ tự, mỗi bước có phép tính và kết quả.
+   - error_correction: lời giải của học sinh có lỗi thực tế, chỉ đúng bước sai đầu tiên,
+     lý do dễ hiểu, phần sửa và đáp số đúng.
+   - practice_mcq: các phương án sai hợp lý (sai lầm thường gặp), chỉ một đáp án đúng.
+   - grounded: trích dẫn trả lời đúng câu hỏi; mẫu refusal thật sự không có thông tin.
+   Tiêu chí ngôn ngữ
+   - Tiếng Việt tự nhiên, đúng chính tả, xưng hô nhất quán, không lẫn tiếng Anh.
+   Tiêu chí quyền sử dụng
+   - vi-synth: rights_license điền giấy phép nhóm chọn cho dữ liệu tự tạo (ví dụ CC0-1.0
+     hoặc CC-BY-4.0), rights_evidence = internal:PROVENANCE.txt#VI-SYNTH-V1
+     (PROVENANCE.txt nằm cùng thư mục với review.csv).
+   - vi-gsm: rights_license = MIT,
+     rights_evidence = https://huggingface.co/datasets/openai/gsm8k
+
+   Gợi ý: một người duyệt toàn bộ, người thứ hai đọc chéo ngẫu nhiên 20% để kiểm tra.
+   export_reviewed.py chỉ chạy khi mọi dòng trong CSV đều APPROVED. Khi duyệt theo đợt
+   hoặc có dòng REJECTED, tách các dòng đã APPROVED sang thư mục mới trước khi xuất
+   (lệnh tự chép PROVENANCE.txt để bằng chứng internal: vẫn hợp lệ):
+
+   python -B -X utf8 ai-training/vi_tutor_synth.py keep-approved --draft '...\vi-synth-v1\drafts.jsonl' --review '...\vi-synth-v1\review.csv' --output-dir '...\vi-synth-v1-approved-rows'
+
+5. Xuất, gộp, chia tập
+
+   python -B -X utf8 ai-training/export_reviewed.py --draft '...\vi-synth-v1-approved-rows\drafts.jsonl' --review '...\vi-synth-v1-approved-rows\review.csv' --output 'D:\AIStudy_Artifacts\datasets\vi-synth-v1-approved.jsonl'
+
+   Làm tương tự cho vi-gsm-v1. Gộp các tệp đã duyệt (và bootstrap40/open100 nếu đã duyệt)
+   rồi chia theo nhóm nguồn:
+
+   python -B -X utf8 ai-training/dataset.py validate '...\vi-synth-v1-approved.jsonl' '...\vi-gsm-v1-approved.jsonl'
+   python -B -X utf8 ai-training/dataset.py split '...\vi-synth-v1-approved.jsonl' '...\vi-gsm-v1-approved.jsonl' --output-dir 'D:\AIStudy_Artifacts\datasets\split-vi-v1' --seed 42
+
+6. Train và đánh giá
+
+   - Dùng chế độ HUMAN_APPROVED trong qwen-sft-qlora.ipynb (xem RUNBOOK-07B.txt mục 4).
+   - Dữ liệu nhỏ: thử learning rate 5e-5 hoặc 1 epoch để model không quên khả năng gốc.
+   - Giữ cố định bộ holdout 28 câu (qwen_tutor_specialized) và Open100 để so sánh.
+     Chỉ dùng adapter khi vượt Base (82% trên holdout) và không tăng lỗi nghiêm trọng.
+   - Đánh giá thêm trên mẫu test của bộ mới theo đúng định dạng runtime.
+
+7. Giới hạn đã biết
+
+   - Dữ liệu theo quy tắc chủ yếu là toán và thông báo học vụ hư cấu. Các môn khái niệm
+     (giải thích lý thuyết) cần nguồn khác: bootstrap40/open100 đã duyệt hoặc nhóm tự viết.
+   - Văn phong theo mẫu câu nên khá đều. Nên trộn với dữ liệu Việt hóa GSM8K và dữ liệu
+     viết tay để model không học lối diễn đạt quá máy móc.
+   - Notebook Việt hóa chưa được chạy trên Kaggle trong lần chuẩn bị này.

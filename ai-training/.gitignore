@@ -75,3 +75,7 @@
 !/build_specialized_notebook.py
 !/test_specialized_notebook.py
 !/qwen-tutor-specialized-kaggle.ipynb
+!/vi_tutor_synth.py
+!/test_vi_tutor_synth.py
+!/qwen-vi-gsm-draft-kaggle.ipynb
+!/RUNBOOK-VI-DATA.txt
