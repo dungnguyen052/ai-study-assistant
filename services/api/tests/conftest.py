@@ -1,6 +1,10 @@
 import os
 os.environ['DATABASE_URL'] = 'sqlite+pysqlite:///:memory:'
 os.environ['JWT_SECRET'] = 'test-secret-do-not-use-outside-tests'
+# Test không phụ thuộc .env của máy dev: Tutor luôn tắt trừ khi test tự bật bằng create_app(tutor_engine=...).
+os.environ['TUTOR_ENABLED'] = 'false'
+os.environ.pop('TUTOR_SELECTION_PATH', None)
+os.environ.pop('TUTOR_LLM_API_KEY', None)
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine

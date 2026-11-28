@@ -4,7 +4,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import router
 from app.api.tutor import OracleResolver, create_tutor_router
 from app.core.config import get_settings
+from app.services.practice_oracle import resolve_practice_oracle
 from app.services.tutor_engine import TutorEngine
+from app.services.tutor_runtime import build_tutor_engine
 
 
 def create_app(*, tutor_engine: TutorEngine | None = None, resolve_tutor_oracle: OracleResolver | None = None) -> FastAPI:
@@ -25,4 +27,10 @@ def create_app(*, tutor_engine: TutorEngine | None = None, resolve_tutor_oracle:
     return application
 
 
-app = create_app()
+def create_configured_app() -> FastAPI:
+    """App chạy thật: Tutor chỉ bật khi TUTOR_ENABLED=true trong cấu hình."""
+    engine = build_tutor_engine(get_settings())
+    return create_app(tutor_engine=engine, resolve_tutor_oracle=resolve_practice_oracle if engine else None)
+
+
+app = create_configured_app()

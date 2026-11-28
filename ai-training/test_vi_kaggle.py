@@ -189,6 +189,83 @@ class RuntimeEvalTest(unittest.TestCase):
         self.assertIn('KHÔNG dùng adapter', runtime_eval.markdown(worse))
 
 
+class ServerEvalTest(unittest.TestCase):
+    """Đánh giá qua server llama.cpp và tệp chọn adapter cho backend."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        synth.generate(self.root / 'data', 10, 4, 21)
+        rows = (self.root / 'data' / 'drafts.jsonl').read_text(encoding='utf-8').splitlines()
+        (self.root / 'split').mkdir()
+        (self.root / 'split' / 'test.jsonl').write_text('\n'.join(rows) + '\n', encoding='utf-8')
+        self.references = {json.dumps(json.loads(r)['messages'][:2], ensure_ascii=False): json.loads(r)['messages'][2]['content']
+                           for r in rows}
+        self.manifest = self.root / 'training-manifest.json'
+        self.manifest.write_text('{"global_step": 216}', encoding='utf-8')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def fake(self, tuned_good=True):
+        def complete(url, messages, *, scale, **_):
+            good = scale == 1.0 and tuned_good
+            return self.references[json.dumps(messages, ensure_ascii=False)] if good else 'Không biết.'
+        return complete
+
+    def test_server_eval_reports_and_writes_selection_only_when_adopted(self):
+        report = runtime_eval.run_server(self.root / 'split', 'http://127.0.0.1:1', self.root / 'eval', complete=self.fake())
+        self.assertEqual(report['variants']['fine_tuned']['accuracy'], 1.0)
+        self.assertEqual(report['runtime'], 'llama.cpp server')
+        lora = self.root / 'lora.gguf'
+        lora.write_bytes(b'gguf')
+        selection = self.root / 'models' / 'tutor-selection.json'
+        self.assertTrue(runtime_eval.write_selection(report, selection, self.manifest, [lora]))
+        data = json.loads(selection.read_text(encoding='utf-8'))
+        self.assertEqual(data['accepted_adapter']['training_manifest_sha256'], hashlib.sha256(self.manifest.read_bytes()).hexdigest())
+        self.assertEqual(data['acceptance_status'], 'AUTO_CHECKS_PASSED')
+        self.assertEqual(data['runtime_artifacts'], {'lora.gguf': hashlib.sha256(b'gguf').hexdigest()})
+        with self.assertRaises(ValueError):
+            runtime_eval.write_selection(report, selection, self.manifest)
+        weak = runtime_eval.run_server(self.root / 'split', 'http://127.0.0.1:1', self.root / 'eval-weak',
+                                       complete=self.fake(tuned_good=False))
+        self.assertFalse(runtime_eval.write_selection(weak, self.root / 'other.json', self.manifest))
+        self.assertFalse((self.root / 'other.json').exists())
+
+    def test_server_request_matches_backend_contract(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append((self.path, self.headers.get('Authorization'),
+                             json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
+                payload = json.dumps({'choices': [{'message': {'content': 'ok'}}]}).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f'http://127.0.0.1:{server.server_address[1]}'
+            messages = [{'role': 'system', 'content': 's'}, {'role': 'user', 'content': 'u'}]
+            self.assertEqual(runtime_eval.server_complete(url, messages, scale=1.0, lora_id=0, api_key='k',
+                                                          max_new_tokens=64, timeout=5), 'ok')
+        finally:
+            server.shutdown()
+            server.server_close()
+        path, header, body = seen[0]
+        self.assertEqual((path, header), ('/v1/chat/completions', 'Bearer k'))
+        self.assertEqual((body['messages'], body['temperature'], body['lora']), (messages, 0, [{'id': 0, 'scale': 1.0}]))
+
+
 class AuditTest(unittest.TestCase):
     def test_clean_data_passes_and_injected_faults_are_caught(self):
         with tempfile.TemporaryDirectory() as root:

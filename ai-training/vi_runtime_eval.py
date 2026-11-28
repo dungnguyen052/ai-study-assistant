@@ -157,15 +157,10 @@ def generate_replies(model, tokenizer, records, *, max_new_tokens, label):
     return replies, seconds
 
 
-def run(split_dir, adapter_dir, output_dir, *, limit=None, max_new_tokens=512, cache_dir=None):
-    import torch
-    from peft import PeftModel
+ADOPT_MIN_ADAPTER_ACCURACY = 0.90  # ngưỡng ghi tệp chọn adapter cho ứng dụng
 
-    import train_sft
 
-    output = Path(output_dir)
-    if output.exists() and any(output.iterdir()):
-        raise ValueError('Thư mục kết quả đánh giá đã có dữ liệu. Chọn thư mục mới.')
+def load_test_records(split_dir, limit):
     records = [json.loads(line) for line in (Path(split_dir) / 'test.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
     records = records[:limit] if limit else records
     if not records:
@@ -173,6 +168,42 @@ def run(split_dir, adapter_dir, output_dir, *, limit=None, max_new_tokens=512, c
     for record in records:
         if synth.runtime_issues(record):
             raise ValueError(f'Mẫu {record["id"]} không đúng định dạng runtime.')
+    return records
+
+
+def prepare_output(output_dir):
+    output = Path(output_dir)
+    if output.exists() and any(output.iterdir()):
+        raise ValueError('Thư mục kết quả đánh giá đã có dữ liệu. Chọn thư mục mới.')
+    return output
+
+
+def write_results(output, records, replies, seconds, max_new_tokens, extra=None):
+    report = summarize(records, replies)
+    report['latency_seconds_mean'] = {name: round(sum(values) / len(values), 2) for name, values in seconds.items()}
+    report['max_new_tokens'] = max_new_tokens
+    report.update(extra or {})
+    output.mkdir(parents=True, exist_ok=True)
+    for variant, texts in replies.items():
+        with (output / f'{variant}.jsonl').open('x', encoding='utf-8') as stream:
+            for record, text in zip(records, texts):
+                stream.write(json.dumps({'id': record['id'], 'task_type': record['task_type'], 'reply': text,
+                                         **score(record, text)}, ensure_ascii=False) + '\n')
+    (output / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    (output / 'REPORT.md').write_text(markdown(report), encoding='utf-8')
+    print(markdown(report), flush=True)
+    return report
+
+
+def run(split_dir, adapter_dir, output_dir, *, limit=None, max_new_tokens=512, cache_dir=None):
+    """Đánh giá trên GPU bằng transformers + PEFT (notebook Kaggle)."""
+    import torch
+    from peft import PeftModel
+
+    import train_sft
+
+    output = prepare_output(output_dir)
+    records = load_test_records(split_dir, limit)
     # Trên Kaggle dùng chung bộ nhớ đệm model với lúc train (/kaggle/temp), không ghi vào /kaggle/working.
     cache = Path(cache_dir) if cache_dir else Path(output_dir).parent / 'hf-cache'
     cache.mkdir(parents=True, exist_ok=True)
@@ -183,35 +214,105 @@ def run(split_dir, adapter_dir, output_dir, *, limit=None, max_new_tokens=512, c
     tuned = PeftModel.from_pretrained(base, str(adapter_dir), is_trainable=False, token=False)
     tuned.eval()
     tuned_replies, tuned_seconds = generate_replies(tuned, tokenizer, records, max_new_tokens=max_new_tokens, label='Fine-tuned')
-    report = summarize(records, {'base': base_replies, 'fine_tuned': tuned_replies})
-    report['latency_seconds_mean'] = {'base': round(sum(base_seconds) / len(base_seconds), 2),
-                                      'fine_tuned': round(sum(tuned_seconds) / len(tuned_seconds), 2)}
-    report['max_new_tokens'] = max_new_tokens
-    output.mkdir(parents=True, exist_ok=True)
-    for name, texts in (('base.jsonl', base_replies), ('fine_tuned.jsonl', tuned_replies)):
-        with (output / name).open('x', encoding='utf-8') as stream:
-            for record, text in zip(records, texts):
-                stream.write(json.dumps({'id': record['id'], 'task_type': record['task_type'], 'reply': text,
-                                         **score(record, text)}, ensure_ascii=False) + '\n')
-    (output / 'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    (output / 'REPORT.md').write_text(markdown(report), encoding='utf-8')
-    print(markdown(report), flush=True)
-    return report
+    return write_results(output, records, {'base': base_replies, 'fine_tuned': tuned_replies},
+                         {'base': base_seconds, 'fine_tuned': tuned_seconds}, max_new_tokens)
+
+
+def server_complete(url, messages, *, scale, lora_id, api_key, max_new_tokens, timeout):
+    """Gọi llama.cpp (API kiểu OpenAI) với cùng cách bật/tắt LoRA mà backend dùng."""
+    from urllib.request import ProxyHandler, Request, build_opener
+
+    body = {'messages': messages, 'temperature': 0, 'top_p': 1, 'max_tokens': max_new_tokens, 'stream': False,
+            'lora': [{'id': lora_id, 'scale': scale}]}
+    headers = {'Content-Type': 'application/json'}
+    if api_key:
+        headers['Authorization'] = f'Bearer {api_key}'
+    request = Request(f'{url.rstrip("/")}/v1/chat/completions', data=json.dumps(body, ensure_ascii=False).encode('utf-8'),
+                      headers=headers, method='POST')
+    with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
+        data = json.loads(response.read())
+    return data['choices'][0]['message']['content'] or ''
+
+
+def run_server(split_dir, server_url, output_dir, *, api_key=None, lora_id=0, limit=None, max_new_tokens=512,
+               timeout=180, complete=server_complete):
+    """Đánh giá Base (LoRA scale 0) và adapter (scale 1) qua server llama.cpp đang chạy trên máy."""
+    output = prepare_output(output_dir)
+    records = load_test_records(split_dir, limit)
+    replies, seconds = {}, {}
+    for variant, scale in (('base', 0.0), ('fine_tuned', 1.0)):
+        replies[variant], seconds[variant] = [], []
+        for index, record in enumerate(records, 1):
+            started = time.perf_counter()
+            replies[variant].append(complete(server_url, record['messages'][:2], scale=scale, lora_id=lora_id,
+                                             api_key=api_key, max_new_tokens=max_new_tokens, timeout=timeout).strip())
+            seconds[variant].append(time.perf_counter() - started)
+            if index % 10 == 0 or index == len(records):
+                print(f'{variant}: {index}/{len(records)} mẫu · {sum(seconds[variant]) / index:.1f} giây/mẫu', flush=True)
+    return write_results(output, records, replies, seconds, max_new_tokens, {'runtime': 'llama.cpp server'})
+
+
+def write_selection(report, path, training_manifest, artifacts=()):
+    """Ghi tệp chọn adapter cho backend (TUTOR_SELECTION_PATH) chỉ khi đạt ngưỡng. Trả True nếu đã ghi."""
+    import hashlib
+
+    import train_sft
+
+    tuned = report['variants']['fine_tuned']['accuracy']
+    if not report.get('decision', {}).get('adopt_adapter') or tuned < ADOPT_MIN_ADAPTER_ACCURACY:
+        print(f'Không ghi tệp chọn adapter: độ chính xác {tuned * 100:.1f}% hoặc kết luận chưa đạt ngưỡng.', flush=True)
+        return False
+    manifest = Path(training_manifest).resolve(strict=True)
+    path = Path(path)
+    if path.exists():
+        raise ValueError('Tệp chọn adapter đã tồn tại. Xóa hoặc chọn đường dẫn khác.')
+    selection = {
+        'selected_model': 'final', 'fallback_model': 'base', 'model_id': train_sft.MODEL_ID,
+        'model_revision': train_sft.MODEL_REVISION, 'acceptance_status': 'AUTO_CHECKS_PASSED',
+        'accepted_adapter': {'path': 'adapter', 'training_manifest_sha256': hashlib.sha256(manifest.read_bytes()).hexdigest()},
+        'training_manifest_path': str(manifest),
+        'runtime_artifacts': {Path(item).name: hashlib.sha256(Path(item).read_bytes()).hexdigest() for item in artifacts},
+        'evaluation': {'cases': report['cases'], 'base_accuracy': report['variants']['base']['accuracy'],
+                       'adapter_accuracy': tuned, 'runtime': report.get('runtime', 'transformers')},
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(selection, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    print(f'Đã ghi tệp chọn adapter: {path}', flush=True)
+    return True
 
 
 def main(argv=None):
+    import os
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--split-dir', type=Path, required=True)
-    parser.add_argument('--adapter-dir', type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--adapter-dir', type=Path, help='Đánh giá trên GPU bằng transformers + PEFT.')
+    source.add_argument('--server-url', help='Đánh giá qua server llama.cpp, ví dụ http://127.0.0.1:8085')
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--limit', type=int)
     parser.add_argument('--max-new-tokens', type=int, default=512)
     parser.add_argument('--cache-dir', type=Path)
+    parser.add_argument('--api-key-env', default='TUTOR_LLM_API_KEY', help='Tên biến môi trường chứa API key của server.')
+    parser.add_argument('--lora-id', type=int, default=0)
+    parser.add_argument('--timeout', type=float, default=180)
+    parser.add_argument('--selection-out', type=Path, help='Ghi tệp chọn adapter cho backend nếu đạt ngưỡng.')
+    parser.add_argument('--training-manifest', type=Path, help='training-manifest.json của adapter (cần với --selection-out).')
+    parser.add_argument('--artifact', type=Path, action='append', default=[], help='Tệp GGUF đã dùng, ghi SHA-256 vào tệp chọn.')
     options = parser.parse_args(argv)
+    if options.selection_out and not options.training_manifest:
+        parser.error('--selection-out cần --training-manifest.')
     try:
-        run(options.split_dir, options.adapter_dir, options.output_dir, limit=options.limit,
-            max_new_tokens=options.max_new_tokens, cache_dir=options.cache_dir)
-    except (OSError, RuntimeError, ValueError) as error:
+        if options.server_url:
+            report = run_server(options.split_dir, options.server_url, options.output_dir,
+                                api_key=os.environ.get(options.api_key_env), lora_id=options.lora_id, limit=options.limit,
+                                max_new_tokens=options.max_new_tokens, timeout=options.timeout)
+        else:
+            report = run(options.split_dir, options.adapter_dir, options.output_dir, limit=options.limit,
+                         max_new_tokens=options.max_new_tokens, cache_dir=options.cache_dir)
+        if options.selection_out:
+            write_selection(report, options.selection_out, options.training_manifest, options.artifact)
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
         print(f'Dừng: {error}', file=sys.stderr)
         return 1
     return 0
