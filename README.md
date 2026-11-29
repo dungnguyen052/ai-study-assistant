@@ -1,6 +1,6 @@
 # AI Study Assistant
 
-AI Study Assistant là không gian học tập cá nhân cho sinh viên. Ứng dụng dùng tiếng Việt và giao diện **Notebook Atelier** trên Web, Android và iOS. Nhánh Foundation v0.2 tập trung vào học liệu, việc cần làm, luyện tập và tiến độ học. Phần AI Tutor được phát triển và đánh giá riêng trước khi bật cho người dùng.
+AI Study Assistant là không gian học tập cá nhân cho sinh viên. Ứng dụng dùng tiếng Việt và giao diện **Notebook Atelier** trên Web, Android và iOS. Nền tảng gồm học liệu, việc cần làm, luyện tập và tiến độ học. **Gia sư AI** dùng `Qwen3-4B-Instruct-2507` kèm adapter QLoRA do nhóm tự huấn luyện, chạy trên máy bằng llama.cpp, không gọi API AI bên ngoài. Tutor tắt mặc định và chỉ bật khi cấu hình đủ server model.
 
 ## Chức năng hiện tại
 
@@ -12,7 +12,7 @@ AI Study Assistant là không gian học tập cá nhân cho sinh viên. Ứng d
 | Trang tổng quan | Tiếp tục tài liệu hoặc ghi chú đã mở gần nhất. Quản lý việc cần làm, ngày đến hạn và trạng thái hoàn thành. |
 | Luyện tập | Quản lý bộ câu hỏi trắc nghiệm, làm và nộp bài, chấm điểm trên API, xem lại lời giải và luyện lại câu sai hoặc bỏ trống. |
 | Tiến độ | Tổng hợp kết quả và lịch sử các lượt đã nộp, theo từng môn và toàn bộ tài khoản. |
-| AI Tutor | Có engine và tuyến API tùy chọn để thử tích hợp. Ứng dụng và API khởi động mặc định vẫn hiển thị AI chưa khả dụng. |
+| Gia sư AI | Bốn chế độ: giải thích từng bước, gợi ý, sửa bài (chỉ bước sai đầu tiên), tạo phương án trắc nghiệm từ câu hỏi có sẵn rồi lưu vào bộ câu hỏi. Có thể trả lời bằng trích dẫn nguyên văn từ ghi chú hoặc tài liệu DOCX/PPTX của chính người dùng, và từ chối khi nguồn không đủ. Tắt mặc định, xem [Chạy Gia sư AI](#chạy-gia-sư-ai-trên-máy). |
 
 Một luồng dùng thử là đăng ký, tạo môn, thêm tài liệu và ghi chú, tạo việc học rồi hoàn thành một lượt luyện tập. Tiến độ và lịch sử được lưu theo tài khoản. Khi bộ câu hỏi thay đổi, lượt luyện tập cũ vẫn được chấm và xem lại theo dữ liệu đã chụp lúc bắt đầu.
 
@@ -23,11 +23,12 @@ Một luồng dùng thử là đăng ký, tạo môn, thêm tài liệu và ghi 
 | Ứng dụng | [`apps/student-app`](apps/student-app) · Expo Router, React Native, TypeScript, npm workspace |
 | API | [`services/api`](services/api) · FastAPI, SQLAlchemy, Alembic |
 | Cơ sở dữ liệu | [`infrastructure/docker-compose.yml`](infrastructure/docker-compose.yml) · PostgreSQL 17 |
-| Thử nghiệm AI | [`ai-training`](ai-training) · Qwen, QLoRA, kiểm tra dữ liệu, đánh giá và checkpoint |
+| Dữ liệu và huấn luyện AI | [`ai-training`](ai-training) · sinh/kiểm tra dữ liệu tiếng Việt, QLoRA trên Kaggle, đánh giá theo định dạng runtime |
+| Chạy model | llama.cpp server chỉ ở `127.0.0.1`, khởi động bằng [`scripts/run_tutor_model.ps1`](scripts/run_tutor_model.ps1) |
 | Thiết kế và quyết định kỹ thuật | [`docs/design`](docs/design), [`docs/architecture`](docs/architecture) |
 | CI | [`.github/workflows`](.github/workflows) · kiểm tra backend và TypeScript khi mở PR hoặc push vào `main` |
 
-Expo gọi API REST dưới prefix `/api/v1`. API kiểm tra phiên và quyền sở hữu trước khi truy cập dữ liệu. PostgreSQL lưu tài khoản, học liệu, phiên đăng nhập và kết quả luyện tập. File tài liệu được lưu trong thư mục upload của API.
+Expo gọi API REST dưới prefix `/api/v1`. API kiểm tra phiên và quyền sở hữu trước khi truy cập dữ liệu. PostgreSQL lưu tài khoản, học liệu, phiên đăng nhập và kết quả luyện tập. File tài liệu được lưu trong thư mục upload của API. Khi bật Tutor, API lấy ngữ cảnh từ học liệu của chính người dùng, gửi prompt tới server model trên cùng máy, rồi kiểm tra đầu ra (trích dẫn có thật trong nguồn, JSON trắc nghiệm khớp đáp án) trước khi trả về.
 
 ## Chạy cục bộ trên Windows
 
@@ -67,7 +68,7 @@ if (-not (Test-Path .env)) {
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Nếu đã có `services/api/.env`, kiểm tra `DATABASE_URL` trỏ đến database phát triển đúng cổng trước khi chạy migration. `JWT_SECRET` cần ít nhất 32 ký tự. Migration hiện tại là `0006_attempt_review`. Kiểm tra API qua [health](http://localhost:8000/api/v1/health) và [Swagger UI](http://localhost:8000/docs).
+Nếu đã có `services/api/.env`, kiểm tra `DATABASE_URL` trỏ đến database phát triển đúng cổng trước khi chạy migration. Nên dùng `127.0.0.1` thay cho `localhost` trong `DATABASE_URL`: trên Windows, `localhost` có thể thử IPv6 trước và làm kết nối database đầu tiên treo lâu. Nếu chỉ thử trên máy này hoặc Android Emulator, chạy API với `--host 127.0.0.1`; chỉ dùng `0.0.0.0` khi thử trên điện thoại thật cùng mạng. `JWT_SECRET` cần ít nhất 32 ký tự. Migration hiện tại là `0006_attempt_review`. Kiểm tra API qua [health](http://localhost:8000/api/v1/health) và [Swagger UI](http://localhost:8000/docs).
 
 | Biến API | Công dụng |
 | --- | --- |
@@ -76,6 +77,7 @@ Nếu đã có `services/api/.env`, kiểm tra `DATABASE_URL` trỏ đến datab
 | `CORS_ORIGINS` | Danh sách origin Web, phân tách bằng dấu phẩy |
 | `UPLOAD_DIR`, `MAX_UPLOAD_MB` | Thư mục tệp và giới hạn dung lượng |
 | `ACCESS_TOKEN_TTL_SECONDS`, `SESSION_COOKIE_SAMESITE` | Thời hạn access token và chính sách cookie phiên |
+| `TUTOR_ENABLED`, `TUTOR_LLM_URL`, `TUTOR_LLM_API_KEY`, `TUTOR_SELECTION_PATH` | Bật Gia sư AI, địa chỉ server model (chỉ chấp nhận `127.0.0.1`/`localhost`), khóa nội bộ và tệp chọn adapter. Xem mục Gia sư AI |
 
 ### 3. Khởi động Expo
 
@@ -109,22 +111,77 @@ Chạy `npm run android` để mở ứng dụng trên Android Emulator. Với t
 | Tiếp tục học và nhiệm vụ | `/last-opened`, `/study-tasks` |
 | Luyện tập | `/quizzes`, `/quizzes/{id}/questions`, `/quizzes/{id}/attempts`, `/attempts/{id}/submit`, `/attempts/{id}/review` |
 | Tiến độ | `/progress`, `/attempts` |
-| Tutor tùy chọn | `/tutor/answer`, đăng ký khi truyền Tutor Engine vào `create_app` |
+| Gia sư AI | `/tutor/answer`, chỉ có khi `TUTOR_ENABLED=true`. `/health` trả `ai_enabled` cho biết Tutor đang bật hay không |
 
 Các đường dẫn trong bảng đều có prefix `/api/v1`. Access token mặc định hết hạn sau 15 phút. Phiên refresh có vòng đời 30 ngày, token được luân chuyển và chỉ lưu hash phía server. Web dùng cookie HttpOnly, Secure. Native lưu refresh token bằng Expo SecureStore. API hỗ trợ thu hồi phiên khi đăng xuất và kiểm tra quyền sở hữu trên tài nguyên cá nhân.
 
-## AI Tutor và thử nghiệm Qwen
+## Gia sư AI
 
-Backend có các chế độ giải thích, gợi ý, sửa lỗi và luyện tập. Engine tùy chọn lấy ngữ cảnh từ ghi chú và đoạn trích DOCX/PPTX của người dùng, kiểm tra trích dẫn với nội dung nguồn và yêu cầu oracle cho Practice. Adapter LLM, truy xuất bằng embedding và đọc PDF cho Tutor chưa được nối vào ứng dụng mặc định. API health mặc định trả `ai_enabled: false`.
+### Cách hoạt động
 
-Thí nghiệm hiện tại tập trung vào **gợi ý vừa đủ** và **giúp người học phát hiện, sửa lỗi sai**.
+```
+Expo (màn Gia sư AI) → FastAPI /api/v1/tutor/answer
+    JWT + quyền sở hữu → lấy ngữ cảnh từ ghi chú/tài liệu của chính người dùng
+    → llama.cpp server (127.0.0.1): Qwen3-4B Q4_K_M + LoRA của nhóm
+    → kiểm tra đầu ra (trích dẫn có thật trong nguồn, JSON trắc nghiệm khớp đáp án) → trả về
+```
 
-- Base là `Qwen/Qwen3-4B-Instruct-2507` tại revision `cdbee75f17c01a7cc42f958dc650907174af0554`. Notebook dùng QLoRA NF4 trên một T4 với tối đa 8 bước trên gói dữ liệu hiện hành.
-- Gói chuyên biệt ở ngoài Git gồm **37 train / 36 validation / 28 holdout**. Manifest ghi nguồn, checksum và trạng thái `READY_FOR_EXPERIMENT`. Kiểm duyệt nội dung bởi AI và kiểm tra bằng oracle được ghi riêng với phê duyệt của con người.
-- Bộ chấm so sánh Base, Base + Tutor Prompt và fine-tuned + cùng Tutor Prompt. Checkpoint được chọn theo chất lượng validation. Holdout đánh giá adapter đã chọn. Chất lượng gia sư đo riêng với độ chính xác toán/Code và lỗi nghiêm trọng.
-- Notebook hiện hành là [`qwen-tutor-specialized-kaggle.ipynb`](ai-training/qwen-tutor-specialized-kaggle.ipynb). Có thể gắn ZIP nguyên vẹn hoặc thư mục Kaggle đã giải nén có manifest và các nội dung khớp checksum. README không chứa dữ liệu, trọng số hay thông tin truy cập kho thí nghiệm.
+- **Giải thích / Sửa bài:** model trả lời tự do bằng tiếng Việt. Sửa bài cần bài làm của người học.
+- **Có học liệu:** chỉ trả **trích dẫn nguyên văn** đã đối chiếu với nguồn; không đủ dữ kiện thì báo rõ thay vì đoán. Tài liệu hỗ trợ DOCX/PPTX, chưa hỗ trợ PDF.
+- **Luyện tập:** chọn một câu có lời giải trong bộ câu hỏi của chính người dùng; model tạo phương án mới, backend kiểm tra đúng một phương án trùng đáp án trước khi cho lưu.
+- **Gợi ý:** luôn trả một gợi ý an toàn cố định, không gọi model (để không lộ đáp án).
+- Một server phục vụ cả model gốc và adapter (bật/tắt LoRA theo từng request). Adapter lỗi thì tự quay về model gốc; server model tắt thì API trả 503, các chức năng khác không ảnh hưởng.
 
-Để kiểm tra, import notebook, gắn dataset và chạy `MODE = "PREFLIGHT"` với accelerator `None` và Internet bật. Khi bắt đầu thí nghiệm GPU, dùng Private Dataset checkpoint riêng với marker [`qwen-kaggle-store.txt`](ai-training/qwen-kaggle-store.txt) và cấp `KAGGLE_API_TOKEN` bằng Kaggle Secrets. `RESUME` giữ nguyên RUN_ID, dữ liệu và kho checkpoint. Hướng dẫn theo từng bước nằm trong notebook. Phiên bản notebook hiện hành đã kiểm tra preflight cục bộ bằng CPU. Huấn luyện và resume thực tế trên Kaggle chưa được nghiệm thu với pipeline chuyên biệt này.
+### Chạy Gia sư AI trên máy
+
+Cần GPU NVIDIA khoảng 4 GB VRAM (đã thử trên RTX 3050 Laptop). Các tệp lớn đặt ngoài repo, ví dụ `D:\AIStudy_Artifacts`:
+
+| Tệp | Nguồn |
+| --- | --- |
+| `tools\llama.cpp\` | giải nén `llama-b12833-bin-win-cuda-13.5-x64.zip` và `cudart-llama-bin-win-cuda-13.5-x64.zip` từ [ggml-org/llama.cpp b12833](https://github.com/ggml-org/llama.cpp/releases/tag/b12833) |
+| `models\gguf\Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf` | [bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF) (SHA-256 `2fde00ce…4464e`) |
+| `models\gguf\qwen-vi-full-lora-f16.gguf` | adapter của nhóm, chuyển bằng `convert_lora_to_gguf.py` của llama.cpp |
+| `models\adapters\<RUN_ID>\` | adapter gốc tải từ Kaggle (`adapter_config.json`, `adapter_model.safetensors`, `training-manifest.json`) |
+| `models\tutor-selection.json` | tệp chọn adapter, do `vi_runtime_eval.py --selection-out` ghi khi adapter đạt ngưỡng |
+
+1. Tạo một chuỗi ngẫu nhiên làm API key nội bộ, lưu ngoài repo (ví dụ `D:\AIStudy_Artifacts\secrets\tutor-llm-api-key.txt`).
+2. Bật server model (để cửa sổ này mở):
+
+   ```powershell
+   $env:TUTOR_LLM_API_KEY = (Get-Content -Raw "D:\AIStudy_Artifacts\secrets\tutor-llm-api-key.txt").Trim()
+   powershell -ExecutionPolicy Bypass -File scripts\run_tutor_model.ps1
+   ```
+
+3. Thêm vào `services/api/.env` rồi khởi động lại API:
+
+   ```
+   TUTOR_ENABLED=true
+   TUTOR_LLM_URL=http://127.0.0.1:8085
+   TUTOR_LLM_API_KEY=<cùng chuỗi ở bước 1>
+   TUTOR_SELECTION_PATH=D:/AIStudy_Artifacts/models/tutor-selection.json
+   ```
+
+4. Mở [health](http://localhost:8000/api/v1/health), cần thấy `"ai_enabled": true`. Trong ứng dụng, chọn mục **Gia sư AI ✦**.
+
+Thiếu `TUTOR_SELECTION_PATH` hoặc tệp không khớp `training-manifest.json` thì Tutor dùng model gốc. Server model chỉ nghe `127.0.0.1` và từ chối request không có API key.
+
+### Dữ liệu, huấn luyện và đánh giá
+
+Quy trình đầy đủ ở [`ai-training/RUNBOOK-VI-DATA.txt`](ai-training/RUNBOOK-VI-DATA.txt).
+
+1. `vi_tutor_synth.py pipeline`: sinh dữ liệu tiếng Việt theo đúng định dạng prompt runtime, đáp số tính chính xác, kiểm tra độc lập bằng `vi_tutor_audit.py`, tạo `REVIEW_SAMPLE.csv` (một mẫu cho mỗi khuôn).
+2. Người duyệt đọc mẫu, ghi `OK`/`REJECT`; `pipeline --finalize --reviewer <tên>` xuất, chia train/validation/test và đóng gói thư mục tải lên Kaggle.
+3. Train QLoRA trên Kaggle bằng [`qwen-sft-vi-kaggle.ipynb`](ai-training/qwen-sft-vi-kaggle.ipynb) (`PREFLIGHT` → `SMOKE` → `FULL`); notebook tự đánh giá model gốc và adapter theo định dạng runtime.
+4. Trên máy: chuyển adapter sang GGUF, chạy `vi_runtime_eval.py --server-url` qua llama.cpp; chỉ khi adapter ≥ 90% và hơn model gốc mới ghi `tutor-selection.json`.
+
+| Lượt `kaggle-vi-full-20261128T120423Z-1f6047` (108 câu test) | Model gốc | Adapter |
+| --- | --- | --- |
+| Kaggle T4, transformers 4-bit | 63,9% | 97,2% |
+| Máy cá nhân, llama.cpp Q4_K_M + LoRA f16 | 69,4% | 95,4% |
+
+Chi tiết theo loại câu hỏi và giới hạn ở [VALIDATION_REPORT.md](VALIDATION_REPORT.md). Tập test sinh cùng khuôn với dữ liệu train, nên con số phản ánh khả năng làm đúng định dạng và nhiệm vụ của ứng dụng, chưa phải chất lượng với mọi câu hỏi tự do. Không đưa dataset, adapter, checkpoint hay API key vào Git.
+
+Các thí nghiệm trước (bộ dữ liệu V2/V2.1 tiếng Anh, notebook `qwen-sft-qlora-kaggle*.ipynb` và `qwen-tutor-specialized-kaggle.ipynb`) vẫn giữ trong `ai-training` để đối chiếu; adapter của chúng kém model gốc nên không được dùng.
 
 ## Kiểm thử
 
@@ -147,4 +204,4 @@ Test backend dùng SQLite trong bộ nhớ. Để kiểm tra thêm trên Postgre
 
 Giữ `.env`, uploads, database cục bộ, dataset thật, adapter, checkpoint và báo cáo thí nghiệm ngoài Git. Chỉ đưa dữ liệu minh họa và benchmark có sẵn trong allowlist của `ai-training` vào repository. Thư mục upload hiện dành cho phát triển cục bộ. Triển khai công khai cần cấu hình HTTPS, lưu trữ riêng, giám sát và kiểm soát tải tệp phù hợp.
 
-`main` là nhánh ổn định. Nhánh phát triển hiện tại là `feature/foundation-v0.2`. Xem [quy trình đóng góp](CONTRIBUTING.md) khi mở pull request.
+`main` là nhánh ổn định. Nhánh nền tảng là `feature/foundation-v0.2`; phần Gia sư AI phát triển trên `feature/AILearning` (tạo từ `feature/foundation-v0.2`). Xem [quy trình đóng góp](CONTRIBUTING.md) khi mở pull request.
