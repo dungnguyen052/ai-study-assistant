@@ -56,10 +56,11 @@ test("rejects invalid input before calling the server", () => {
   for (const input of errors) assert.ok(tutor.buildTutorRequest(input).error, JSON.stringify(input).slice(0, 80));
 });
 
-test("only DOCX and PPTX documents can ground answers", () => {
+test("PDF, DOCX, and PPTX documents can ground answers", () => {
   assert.equal(tutor.isGroundableDocument({ original_name: "Bai giang.DOCX" }), true);
   assert.equal(tutor.isGroundableDocument({ original_name: "slide.pptx " }), true);
-  assert.equal(tutor.isGroundableDocument({ original_name: "giao-trinh.pdf" }), false);
+  assert.equal(tutor.isGroundableDocument({ original_name: "giao-trinh.pdf" }), true);
+  assert.equal(tutor.isGroundableDocument({ original_name: "anh.png" }), false);
 });
 
 test("describes every reply status in plain Vietnamese", () => {
@@ -69,8 +70,12 @@ test("describes every reply status in plain Vietnamese", () => {
   assert.equal(tutor.describeReply({ ...base, status: "insufficient_evidence", model: null }).tone, "warning");
   assert.equal(tutor.describeReply({ ...base, status: "needs_verification", mode: "practice" }).tone, "info");
   assert.equal(tutor.describeReply({ ...base, status: "answered", model: "base" }).modelLabel, "Model gốc");
-  const cited = tutor.describeReply({ ...base, status: "answered", citations: [{ quote: "q" }] });
-  assert.equal(cited.title, "Trích dẫn từ học liệu của bạn");
+  const citedOnly = tutor.describeReply({ ...base, answer: "q", status: "answered", citations: [{ quote: "q" }] });
+  assert.equal(citedOnly.title, "Trích dẫn từ học liệu của bạn");
+  assert.equal(citedOnly.body, "");
+  const citedSynthesized = tutor.describeReply({ ...base, status: "answered", citations: [{ quote: "q" }] });
+  assert.equal(citedSynthesized.title, "Gia sư trả lời theo học liệu");
+  assert.equal(citedSynthesized.body, "Đáp số: 5.");
 });
 
 test("maps errors to friendly messages", () => {
@@ -86,6 +91,22 @@ test("converts a generated practice question for saving", () => {
   const input = tutor.practiceToQuestionInput(practice);
   assert.deepEqual({ ...input, options: [...input.options] }, practice);
   assert.notEqual(input.options, practice.options);
+});
+
+test("grades interactive generated quiz selections accurately", () => {
+  const questions = [
+    { prompt: "Q1", options: ["A", "B", "C", "D"], correct_option_index: 0, explanation: "E1" },
+    { prompt: "Q2", options: ["A", "B", "C", "D"], correct_option_index: 2, explanation: "E2" },
+    { prompt: "Q3", options: ["A", "B", "C", "D"], correct_option_index: 1, explanation: "E3" },
+  ];
+  assert.deepEqual(
+    { ...tutor.gradeGeneratedQuiz(questions, { 0: 0, 1: 3 }) },
+    { total: 3, answered: 2, correct: 1, wrong: 1, unanswered: 1, percent: 33 },
+  );
+  assert.deepEqual(
+    { ...tutor.gradeGeneratedQuiz(questions, { 0: 0, 1: 2, 2: 1 }) },
+    { total: 3, answered: 3, correct: 3, wrong: 0, unanswered: 0, percent: 100 },
+  );
 });
 
 test("answer posts JSON to the tutor endpoint and status reads health", async () => {

@@ -20,6 +20,20 @@ export type TutorRequestBody = {
 };
 export type Citation = { kind: "note" | "document"; content_id: string; title: string; locator: string; quote: string };
 export type TutorPractice = { prompt: string; options: string[]; correct_option_index: number; explanation: string | null };
+export type QuizGenerateRequestBody = {
+  course_id?: string;
+  document_ids?: string[];
+  topic?: string;
+  count?: number;
+  seed?: number;
+  exclude_prompts?: string[];
+};
+export type QuizGenerateReply = {
+  status: "generated" | "insufficient_evidence";
+  model: "base" | "final" | null;
+  questions: TutorPractice[];
+  message: string;
+};
 export type TutorReply = {
   mode: TutorMode;
   status: "answered" | "insufficient_evidence" | "needs_verification";
@@ -40,7 +54,7 @@ export const tutorModes: { mode: TutorMode; label: string; help: string }[] = [
 export const TUTOR_TEXT_LIMIT = 2000;
 export const TUTOR_DOCUMENT_LIMIT = 4;
 export const TUTOR_TIMEOUT_MS = 100_000;
-const groundableExtensions = [".docx", ".pptx"];
+const groundableExtensions = [".pdf", ".docx", ".pptx"];
 
 export function isGroundableDocument(document: Pick<Document, "original_name">): boolean {
   const name = document.original_name.trim().toLowerCase();
@@ -67,7 +81,7 @@ export function buildTutorRequest(input: TutorInput): { body: TutorRequestBody }
     if (input.source.courseId) body.course_id = input.source.courseId;
   } else if (input.source.kind === "documents") {
     const ids = [...new Set(input.source.documentIds)];
-    if (!ids.length) return { error: "Chọn ít nhất một tài liệu DOCX hoặc PPTX." };
+    if (!ids.length) return { error: "Chọn ít nhất một tài liệu PDF, DOCX hoặc PPTX." };
     if (ids.length > TUTOR_DOCUMENT_LIMIT) return { error: `Chọn tối đa ${TUTOR_DOCUMENT_LIMIT} tài liệu.` };
     body.grounded = true;
     body.document_ids = ids;
@@ -85,7 +99,12 @@ export function describeReply(reply: TutorReply): ReplyView {
       : reply.answer;
     return { tone: "info", title: "Chưa thể kiểm chứng", body, modelLabel };
   }
-  if (reply.citations.length) return { tone: "answer", title: "Trích dẫn từ học liệu của bạn", body: "", modelLabel };
+  if (reply.citations.length) {
+    const joinedQuotes = reply.citations.map((c) => c.quote).join("\n\n").trim();
+    const answerText = reply.answer.trim();
+    const body = answerText && answerText !== joinedQuotes ? answerText : "";
+    return { tone: "answer", title: body ? "Gia sư trả lời theo học liệu" : "Trích dẫn từ học liệu của bạn", body, modelLabel };
+  }
   return { tone: "answer", title: reply.mode === "hint" ? "Gợi ý" : "Gia sư trả lời", body: reply.answer, modelLabel };
 }
 
@@ -96,6 +115,35 @@ export function practiceToQuestionInput(practice: TutorPractice): QuestionInput 
     correct_option_index: practice.correct_option_index,
     explanation: practice.explanation,
   };
+}
+
+export type GeneratedQuizGrade = {
+  total: number;
+  answered: number;
+  correct: number;
+  wrong: number;
+  unanswered: number;
+  percent: number;
+};
+
+export function gradeGeneratedQuiz(
+  questions: TutorPractice[],
+  selected: Record<number, number | undefined>,
+): GeneratedQuizGrade {
+  const total = questions.length;
+  let answered = 0;
+  let correct = 0;
+  let wrong = 0;
+  questions.forEach((question, index) => {
+    const choice = selected[index];
+    if (typeof choice !== "number") return;
+    answered += 1;
+    if (choice === question.correct_option_index) correct += 1;
+    else wrong += 1;
+  });
+  const unanswered = total - answered;
+  const percent = total > 0 ? Math.round((correct / total) * 100) : 0;
+  return { total, answered, correct, wrong, unanswered, percent };
 }
 
 function errorName(error: unknown): string {
@@ -137,6 +185,21 @@ export const tutorApi = {
     const limit = withTimeout(signal, timeoutMs);
     try {
       return await request<TutorReply>("/tutor/answer", token, { method: "POST", body: JSON.stringify(body), signal: limit.signal });
+    } catch (error) {
+      if (limit.timedOut()) {
+        const timeout = new Error("Gia sư phản hồi quá lâu.");
+        timeout.name = "TimeoutError";
+        throw timeout;
+      }
+      throw error;
+    } finally {
+      limit.done();
+    }
+  },
+  async generateQuiz(token: string, body: QuizGenerateRequestBody, signal?: AbortSignal, timeoutMs = 240_000): Promise<QuizGenerateReply> {
+    const limit = withTimeout(signal, timeoutMs);
+    try {
+      return await request<QuizGenerateReply>("/tutor/generate-quiz", token, { method: "POST", body: JSON.stringify(body), signal: limit.signal });
     } catch (error) {
       if (limit.timedOut()) {
         const timeout = new Error("Gia sư phản hồi quá lâu.");

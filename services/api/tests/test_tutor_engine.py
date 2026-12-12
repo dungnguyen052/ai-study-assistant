@@ -224,3 +224,63 @@ def test_model_selection_requires_matching_final_manifest_and_falls_back_on_unav
     assert provider.call_args_list == [call('final', messages), call('base', messages)]
     assert reply.model == 'base'
     assert TutorEngine(provider, selection=selection, final_manifest_sha256='b' * 64).model == 'base'
+
+
+def test_pdf_document_passages_reads_text_and_ignores_invalid_keys(tmp_path):
+    from types import SimpleNamespace
+
+    from app.services.tutor_engine import pdf_document_passages
+
+    key = 'a' * 32 + '.pdf'
+    # Minimal valid PDF with a single page containing "Hoc phan Giai tich 1"
+    pdf_bytes = (
+        b'%PDF-1.4\n'
+        b'1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n'
+        b'2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n'
+        b'3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] '
+        b'/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n'
+        b'4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n'
+        b'5 0 obj << /Length 51 >> stream\nBT /F1 12 Tf 20 80 Td (Hoc phan Giai tich 1) Tj ET\nendstream endobj\n'
+        b'xref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n'
+        b'0000000115 00000 n \n0000000241 00000 n \n0000000310 00000 n \n'
+        b'trailer << /Size 6 /Root 1 0 R >>\nstartxref\n411\n%%EOF\n'
+    )
+    (tmp_path / key).write_bytes(pdf_bytes)
+    passages = list(pdf_document_passages(SimpleNamespace(storage_key=key), tmp_path))
+    assert any('Hoc phan Giai tich 1' in text for _, text in passages)
+    assert list(pdf_document_passages(SimpleNamespace(storage_key='../escape.pdf'), tmp_path)) == []
+
+
+def test_generate_quiz_from_notes_returns_validated_questions(tutor_client):
+    client, complete, _oracle = tutor_client
+    headers = auth(client, 'quizgen@example.com')
+    empty = client.post('/api/v1/tutor/generate-quiz', headers=headers, json={'count': 2})
+    assert empty.status_code == 200
+    assert empty.json()['status'] == 'insufficient_evidence'
+
+    client.post('/api/v1/notes', headers=headers, json={
+        'title': 'Lich su Dang',
+        'content': 'Dang Cong san Viet Nam thanh lap ngay 3 thang 2 nam 1930 tai Cuu Long, Huong Cang.',
+    })
+    complete.return_value = json.dumps({
+        'questions': [
+            {
+                'prompt': 'Dang Cong san Viet Nam thanh lap vao ngay nao?',
+                'options': ['3/2/1930', '19/8/1945', '2/9/1945', '7/5/1954'],
+                'correct_option_index': 0,
+                'explanation': 'Theo ghi chu, Dang thanh lap ngay 3/2/1930.',
+            },
+            {
+                'prompt': 'Cau hoi trung phuong an bi loai?',
+                'options': ['A', 'A', 'B', 'C'],
+                'correct_option_index': 0,
+                'explanation': 'Khong hop le.',
+            },
+        ]
+    }, ensure_ascii=False)
+    res = client.post('/api/v1/tutor/generate-quiz', headers=headers, json={'count': 2})
+    assert res.status_code == 200
+    data = res.json()
+    assert data['status'] == 'generated'
+    assert len(data['questions']) == 1
+    assert data['questions'][0]['correct_option_index'] == 0
