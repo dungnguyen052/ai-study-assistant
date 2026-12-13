@@ -1,9 +1,10 @@
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, View, useWindowDimensions } from "react-native";
 import { Shell } from "../src/components/shell";
-import { Action, Card, Field, Heading, Label, Pill } from "../src/components/ui";
-import type { Course, Document } from "../src/lib/api";
+import { DestinationRow } from "../src/components/quick-panel";
+import { Choice, PracticeColumns, ResultSummary, ReviewStatus, StudyBanner, practiceStyles as s } from "../src/components/practice-ui";
+import { Action, Card, Field, Heading, Icon, Label, Pill, Sheet, Text } from "../src/components/ui";
 import { useAuth } from "../src/lib/auth";
 import { courseApi } from "../src/lib/courses";
 import { documentApi } from "../src/lib/documents";
@@ -18,12 +19,43 @@ import { C } from "../src/theme/tokens";
 type SourceKind = TutorSource["kind"];
 type Loadable<T> = { status: "idle" | "loading" } | { status: "error"; message: string } | { status: "ready"; items: T };
 
-function Chip({ label, selected, onPress, disabled }: { label: string; selected: boolean; onPress: () => void; disabled?: boolean }) {
+function Chip({ label, selected, onPress, disabled, strong, accessibilityLabel }: {
+  label: string; selected: boolean; onPress: () => void; disabled?: boolean; strong?: boolean; accessibilityLabel?: string;
+}) {
+  const { width } = useWindowDimensions();
+  const compact = width < 640;
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} disabled={disabled} onPress={onPress}
-      style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 30, borderWidth: 1, borderColor: selected ? C.indigo : C.stroke,
-        backgroundColor: selected ? "#E9EDFF" : C.white, opacity: disabled ? 0.5 : 1 }}>
-      <Text style={{ color: selected ? C.indigo : C.ink, fontWeight: selected ? "800" : "600", fontSize: 13 }}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ selected, disabled }}
+      disabled={disabled} onPress={onPress} style={({ pressed }) => ({
+        paddingHorizontal: compact ? (width < 380 ? 8 : 11) : 15, paddingVertical: 8, minHeight: 44,
+        maxWidth: "100%", justifyContent: "center", borderRadius: 14, borderWidth: 1,
+        borderColor: selected ? C.indigo : C.border, backgroundColor: selected ? strong ? C.indigo : C.softLavender : pressed ? C.mist : C.white,
+        opacity: disabled ? 0.6 : 1,
+      })}>
+      <Text style={{ color: selected ? strong ? C.white : C.deep : C.ink, fontWeight: selected ? "800" : "700", fontSize: compact ? 13 : 14 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function SelectRow({ icon, label, detail, selected, onPress, disabled, tint = C.lavender }: {
+  icon: string; label: string; detail?: string; selected?: boolean; onPress: () => void; disabled?: boolean; tint?: string;
+}) {
+  const color = selected ? C.green : C.deep;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={detail}
+      disabled={disabled} accessibilityState={{ selected, disabled }} onPress={onPress}
+      style={({ pressed }) => ({
+        ...s.row, paddingVertical: 12, borderBottomWidth: 1, borderColor: C.stroke,
+        backgroundColor: pressed ? C.softLavender : C.white, opacity: disabled ? 0.6 : 1,
+      })}>
+      <View style={{ width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: selected ? C.softMint : tint }}>
+        <Icon name={icon} size={20} color={color} />
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={s.body}>{label}</Text>
+        {!!detail && <Text style={s.small}>{detail}</Text>}
+      </View>
+      <Icon name={selected ? "check" : "chevron-right"} size={17} color={color} />
     </Pressable>
   );
 }
@@ -44,23 +76,31 @@ function useLoader<T>(load: (signal: AbortSignal) => Promise<T>) {
   return [state, run] as const;
 }
 
-function ReplyCard({ reply, onSave, saveState }: { reply: TutorReply; onSave?: () => void; saveState: string }) {
+function ReplyCard({ reply, onSave, saveState, onSource }: { reply: TutorReply; onSource: () => void; onSave?: () => void; saveState: string }) {
+  const router = useRouter();
   const view = describeReply(reply);
-  const tint = view.tone === "answer" ? C.white : view.tone === "warning" ? C.softYellow : C.softPeach;
+  const tint = view.tone === "warning" ? C.softYellow : view.tone === "info" ? C.softPeach : reply.mode === "hint" ? C.softMint : C.white;
   const practice = reply.status === "answered" ? reply.practice : null;
   return (
-    <Card tint={tint} style={{ gap: 12 }}>
+    <Card style={{ gap: 14 }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <Label>{view.title}</Label>
         {view.modelLabel && <Pill tint={reply.model === "final" ? C.softMint : C.canvas}>{view.modelLabel}</Pill>}
       </View>
-      {!!view.body && !practice && <Text selectable style={{ color: C.ink, fontSize: 15, lineHeight: 24 }}>{view.body}</Text>}
+      {!!view.body && !practice && (
+        <View style={tint === C.white ? undefined : { ...s.panel, backgroundColor: tint }}>
+          <Text selectable style={{ color: C.ink, fontSize: 15, lineHeight: 24 }}>{view.body}</Text>
+          {reply.status === "insufficient_evidence" && <Action title="Chọn nguồn khác" icon="arrow-right" compact tone="quiet" onPress={onSource} />}
+        </View>
+      )}
       {reply.citations.map((citation, index) => (
-        <View key={`${citation.content_id}-${citation.locator}-${index}`} style={{ gap: 4, padding: 12, borderRadius: 14, backgroundColor: C.paper, borderWidth: 1, borderColor: C.stroke }}>
-          <Text style={{ color: C.indigo, fontWeight: "800", fontSize: 12 }}>
+        <View key={`${citation.content_id}-${citation.locator}-${index}`} style={{ ...s.panel, backgroundColor: C.softLavender, borderTopLeftRadius: 0, borderBottomLeftRadius: 0, borderLeftWidth: 4, borderLeftColor: C.indigo, alignItems: "flex-start" }}>
+          <Text style={s.small}>
             {citation.kind === "note" ? "Ghi chú" : "Tài liệu"} · {citation.title}{citation.locator ? ` · ${citation.locator}` : ""}
           </Text>
-          <Text selectable style={{ color: C.ink, lineHeight: 22 }}>“{citation.quote}”</Text>
+          <Text selectable style={s.body}>“{citation.quote}”</Text>
+          <Action title={citation.kind === "note" ? "Mở ghi chú" : "Mở tài liệu"} tone="quiet" compact icon="arrow-up-right"
+            onPress={() => router.push({ pathname: citation.kind === "note" ? "/notes" : "/documents", params: { open_id: citation.content_id } })} />
         </View>
       ))}
       {practice && (
@@ -85,13 +125,15 @@ function ReplyCard({ reply, onSave, saveState }: { reply: TutorReply; onSave?: (
 
 function GeneratedQuizCard({
   reply,
-  canSave,
+  destination,
+  onSelectDestination,
   saveStates,
   onSaveOne,
   onSaveAll,
 }: {
   reply: QuizGenerateReply;
-  canSave: boolean;
+  destination: QuizSet | null;
+  onSelectDestination: () => void;
   saveStates: Record<number, string>;
   onSaveOne: (index: number, item: TutorPractice) => void;
   onSaveAll: () => void;
@@ -120,157 +162,116 @@ function GeneratedQuizCard({
   const grade = gradeGeneratedQuiz(reply.questions, selected);
   const allSaved = reply.questions.every((_, idx) => saveStates[idx] === "saved");
   const anySaving = reply.questions.some((_, idx) => saveStates[idx] === "saving");
-  const scoreTint = grade.percent >= 70 ? C.softMint : grade.percent >= 40 ? C.softYellow : "#FDECEC";
-
-  const pickOption = (qIndex: number, optIndex: number) => {
-    if (submitted) return;
-    setSelected((prev) => ({ ...prev, [qIndex]: optIndex }));
-  };
 
   const retry = () => {
     setSelected({});
     setSubmitted(false);
   };
 
+  const saveAll = destination && (
+    <Action title={allSaved ? "Đã lưu tất cả" : anySaving ? "Đang lưu…" : `Lưu ${grade.total} câu vào bộ`}
+      accessibilityLabel={allSaved ? "Đã lưu tất cả" : anySaving ? "Đang lưu…" : "Lưu tất cả vào bộ câu hỏi"}
+      icon={allSaved ? "check" : "bookmark"} compact secondary={!submitted} onPress={onSaveAll}
+      disabled={allSaved || anySaving} />
+  );
+  const target = (
+    <View style={s.between}>
+      {destination && <Text style={{ ...s.small, flexShrink: 1 }}>Bộ nhận câu hỏi · {destination.title}</Text>}
+      <Action title={destination ? "Đổi bộ" : "Chọn bộ để lưu"} icon="layers" tone="quiet" compact onPress={onSelectDestination} disabled={anySaving} />
+    </View>
+  );
+
   return (
-    <Card style={{ gap: 14 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <Label>
-          {submitted
-            ? `Kết quả: ${grade.correct}/${grade.total} câu đúng (${grade.percent}%)`
-            : `Bài trắc nghiệm (${reply.questions.length} câu) · Đã chọn ${grade.answered}/${grade.total}`}
-        </Label>
-        {modelLabel && <Pill tint={reply.model === "final" ? C.softMint : C.canvas}>{modelLabel}</Pill>}
-      </View>
-
+    <View style={{ gap: 16 }}>
       {submitted ? (
-        <View style={{ padding: 12, borderRadius: 12, backgroundColor: scoreTint, borderWidth: 1, borderColor: C.stroke, gap: 4 }}>
-          <Text style={{ color: C.ink, fontWeight: "800", fontSize: 15 }}>
-            Điểm số: {grade.correct}/{grade.total} ({grade.percent}%)
-          </Text>
-          <Text style={{ color: C.ink, fontSize: 13 }}>
-            Đúng: {grade.correct} · Sai: {grade.wrong}{grade.unanswered > 0 ? ` · Chưa chọn: ${grade.unanswered}` : ""}
-          </Text>
-        </View>
+        <ResultSummary kind="Làm thử với AI" title={`Điểm số: ${grade.correct}/${grade.total} (${grade.percent}%)`}
+          correct={grade.correct} total={grade.total} score={grade.percent}>
+          <Text style={s.small}>Đúng: {grade.correct} · Sai: {grade.wrong}{grade.unanswered > 0 ? ` · Chưa chọn: ${grade.unanswered}` : ""}</Text>
+          <Text style={{ ...s.small, color: C.ink }}>Điểm bài thử không tính vào Tiến độ. Lưu câu hỏi để luyện tập sau.</Text>
+          {target}
+          <View style={s.actions}>
+            {saveAll}
+            <Action title="Làm lại bài này" icon="refresh-cw" secondary compact onPress={retry} />
+          </View>
+        </ResultSummary>
       ) : (
-        <Text style={{ color: C.muted, fontSize: 13 }}>
-          Chọn đáp án cho từng câu rồi bấm <Text style={{ fontWeight: "700", color: C.ink }}>Nộp bài & Xem kết quả</Text> để chấm điểm và xem giải thích.
-        </Text>
+        <Card style={{ gap: 14 }}>
+          <View style={s.between}>
+            <Pill tint={C.lavender}>Làm thử với AI</Pill>
+            {modelLabel && <Pill tint={C.canvas}>{modelLabel}</Pill>}
+          </View>
+          <Text style={s.body} accessibilityLiveRegion="polite">Bài trắc nghiệm ({reply.questions.length} câu) · Đã chọn {grade.answered}/{grade.total}</Text>
+          <View style={s.progress}>
+            <View style={{ backgroundColor: C.indigo, width: `${100 * grade.answered / grade.total}%`, height: 8, borderRadius: 8 }} />
+          </View>
+          <View style={{ ...s.panel, backgroundColor: C.softYellow }}>
+            <Text style={{ ...s.small, color: C.ink }}>Bài làm thử không tính vào Tiến độ. Chọn đáp án rồi nộp bài để xem lời giải.</Text>
+          </View>
+        </Card>
       )}
-
+      {submitted && <View style={s.between}><Label>Xem lại từng câu</Label><Pill tint={C.canvas}>{grade.total} câu</Pill></View>}
       {reply.questions.map((practice, qIndex) => {
         const state = saveStates[qIndex] ?? "idle";
         const userChoice = selected[qIndex];
         const isAnswered = typeof userChoice === "number";
         const isCorrect = isAnswered && userChoice === practice.correct_option_index;
         return (
-          <View key={`${qIndex}-${practice.prompt}`} style={{ gap: 8, padding: 12, borderRadius: 14, backgroundColor: C.paper, borderWidth: 1, borderColor: C.stroke }}>
-            <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
-              <Text style={{ color: C.ink, fontWeight: "700", lineHeight: 22, flex: 1 }}>Câu {qIndex + 1}. {practice.prompt}</Text>
-              {submitted && (
-                <Pill tint={!isAnswered ? C.softYellow : isCorrect ? C.softMint : "#FDECEC"}>
-                  {!isAnswered ? "Chưa chọn" : isCorrect ? "✓ Đúng" : "✗ Sai"}
-                </Pill>
-              )}
+          <Card key={`${qIndex}-${practice.prompt}`} style={{ gap: 14 }}>
+            <View style={s.row}>
+              <Text style={{ ...s.body, flex: 1 }}>Câu {qIndex + 1}. {practice.prompt}</Text>
+              {submitted && <ReviewStatus ai correct={isCorrect} blank={!isAnswered} />}
             </View>
-
-            {practice.options.map((option, index) => {
-              const isPicked = userChoice === index;
-              const isRightOption = index === practice.correct_option_index;
-              let bg = C.white;
-              let border = C.stroke;
-              let suffix = "";
-              if (!submitted) {
-                if (isPicked) {
-                  bg = "#E9EDFF";
-                  border = C.indigo;
-                }
-              } else {
-                if (isRightOption) {
-                  bg = C.softMint;
-                  border = "#1F8A5B";
-                  suffix = isPicked ? "  ✓ Bạn chọn (Đúng)" : "  ✓ Đáp án đúng";
-                } else if (isPicked) {
-                  bg = "#FDECEC";
-                  border = C.danger;
-                  suffix = "  ✗ Bạn chọn";
-                }
-              }
-              return (
-                <Pressable
-                  key={`${index}-${option}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isPicked, disabled: submitted }}
-                  disabled={submitted}
-                  onPress={() => pickOption(qIndex, index)}
-                  style={{
-                    flexDirection: "row",
-                    gap: 8,
-                    padding: 10,
-                    borderRadius: 10,
-                    backgroundColor: bg,
-                    borderWidth: 1.5,
-                    borderColor: border,
-                  }}
-                >
-                  <Text style={{ color: !submitted && isPicked ? C.indigo : C.ink, fontWeight: "800" }}>
-                    {String.fromCharCode(65 + index)}.
-                  </Text>
-                  <Text style={{ color: C.ink, flex: 1, fontWeight: isPicked || (submitted && isRightOption) ? "600" : "400" }}>
-                    {option}{suffix}
-                  </Text>
-                </Pressable>
-              );
-            })}
-
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+              {practice.options.map((option, index) => (
+                <Choice key={index} role="button" index={index} text={option} selected={userChoice === index}
+                  disabled={submitted} correct={submitted ? index === practice.correct_option_index : undefined}
+                  onPress={() => setSelected((prev) => ({ ...prev, [qIndex]: index }))} />
+              ))}
+            </View>
             {submitted && !!practice.explanation && (
-              <View style={{ padding: 10, borderRadius: 10, backgroundColor: C.white, borderWidth: 1, borderColor: C.stroke }}>
-                <Text style={{ color: C.ink, fontWeight: "700", fontSize: 12, marginBottom: 2 }}>Giải thích:</Text>
-                <Text style={{ color: C.muted, lineHeight: 20 }}>{practice.explanation}</Text>
+              <View style={{ gap: 5 }}>
+                <Text style={{ ...s.small, fontWeight: "800", color: C.green }}>Giải thích</Text>
+                <Text style={s.muted}>{practice.explanation}</Text>
               </View>
             )}
-
-            {submitted && canSave && (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <Action title={state === "saving" ? "Đang lưu…" : state === "saved" ? "Đã lưu" : "Lưu câu này"} secondary
-                  onPress={() => onSaveOne(qIndex, practice)} disabled={state === "saving" || state === "saved"} />
+            {submitted && destination && (
+              <View style={{ alignItems: "center", gap: 8 }}>
+                <Action title={state === "saving" ? "Đang lưu…" : state === "saved" ? "Đã lưu" : "Lưu câu này"}
+                  icon={state === "saved" ? "check" : "bookmark"} tone="quiet" compact
+                  onPress={() => onSaveOne(qIndex, practice)} disabled={anySaving || state === "saved"} />
                 {state.startsWith("error:") && <Text accessibilityRole="alert" style={{ color: C.danger }}>{state.slice(6)}</Text>}
               </View>
             )}
-          </View>
+          </Card>
         );
       })}
-
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-        {!submitted ? (
-          <Action
-            title={`Nộp bài & Xem kết quả (${grade.answered}/${grade.total})`}
-            onPress={() => setSubmitted(true)}
-            disabled={grade.answered === 0}
-          />
-        ) : (
-          <Action title="Làm lại bài này" secondary onPress={retry} />
-        )}
-        {canSave ? (
-          <Action
-            title={allSaved ? "Đã lưu tất cả" : anySaving ? "Đang lưu…" : "Lưu tất cả vào bộ câu hỏi"}
-            secondary={!submitted}
-            onPress={onSaveAll}
-            disabled={allSaved || anySaving}
-          />
-        ) : (
-          <Text style={{ color: C.muted, fontSize: 12 }}>Chọn bộ câu hỏi ở trên nếu bạn muốn lưu các câu này.</Text>
-        )}
-      </View>
-    </Card>
+      {!submitted && (
+        <Card style={{ gap: 10 }}>
+          {target}
+          <View style={s.actions}>
+            <Action icon="check" title={`Nộp bài & Xem kết quả (${grade.answered}/${grade.total})`}
+              onPress={() => setSubmitted(true)} disabled={grade.answered === 0} />
+            {saveAll}
+          </View>
+        </Card>
+      )}
+    </View>
   );
 }
 
-function TutorWorkspace({ token }: { token: string }) {
+type TutorProps = { token: string; practice: boolean; documentId?: string; noteCourseId?: string };
+
+function TutorWorkspace({ token, practice, documentId, noteCourseId }: TutorProps) {
+  const router = useRouter();
+  const { width } = useWindowDimensions();
+  const compact = width < 640;
+  const [picker, setPicker] = useState<"source" | "quiz" | null>(null);
+  const [connectionError, setConnectionError] = useState(false);
+  const [resolvingLink, setResolvingLink] = useState(Boolean(documentId || noteCourseId));
   const [enabled, setEnabled] = useState<"checking" | "on" | "off">("checking");
-  const [mode, setMode] = useState<TutorMode>("explain");
+  const [mode, setMode] = useState<TutorMode>(practice ? "practice" : "explain");
   const [practiceKind, setPracticeKind] = useState<"material" | "existing">("material");
-  const [genSource, setGenSource] = useState<"notes" | "documents">("documents");
+  const [genSource, setGenSource] = useState<"notes" | "documents">(noteCourseId && !documentId ? "notes" : "documents");
   const [genTopic, setGenTopic] = useState("");
   const [genCount, setGenCount] = useState<3 | 5 | 10 | 15 | 20>(5);
   const [genReply, setGenReply] = useState<QuizGenerateReply | null>(null);
@@ -278,7 +279,7 @@ function TutorWorkspace({ token }: { token: string }) {
   const [recentQuizPrompts, setRecentQuizPrompts] = useState<string[]>([]);
   const [question, setQuestion] = useState("");
   const [attempt, setAttempt] = useState("");
-  const [sourceKind, setSourceKind] = useState<SourceKind>("none");
+  const [sourceKind, setSourceKind] = useState<SourceKind>(documentId ? "documents" : noteCourseId ? "notes" : "none");
   const [courseId, setCourseId] = useState<string | undefined>();
   const [documentIds, setDocumentIds] = useState<string[]>([]);
   const [quiz, setQuiz] = useState<QuizSet | null>(null);
@@ -299,29 +300,55 @@ function TutorWorkspace({ token }: { token: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    tutorApi.status(controller.signal).then((on) => setEnabled(on ? "on" : "off")).catch(() => { if (!controller.signal.aborted) setEnabled("off"); });
+    tutorApi.status(controller.signal).then((on) => setEnabled(on ? "on" : "off")).catch(() => { if (!controller.signal.aborted) { setConnectionError(true); setEnabled("off"); } });
     return () => { controller.abort(); asking.current?.abort(); };
   }, []);
-  useEffect(() => { if ((sourceKind === "notes" || (mode === "practice" && practiceKind === "material" && genSource === "notes")) && courses.status === "idle") loadCourses(); }, [sourceKind, mode, practiceKind, genSource, courses.status, loadCourses]);
-  useEffect(() => { if ((sourceKind === "documents" || (mode === "practice" && practiceKind === "material" && genSource === "documents")) && documents.status === "idle") loadDocuments(); }, [sourceKind, mode, practiceKind, genSource, documents.status, loadDocuments]);
-  useEffect(() => { if (mode === "practice" && quizzes.status === "idle") loadQuizzes(); }, [mode, quizzes.status, loadQuizzes]);
+  const material = mode === "practice" && practiceKind === "material";
+  const source = material ? genSource : sourceKind;
+  const saving = saveState === "saving" || Object.values(genSaveStates).includes("saving");
+  const locked = pending || saving;
+
+  useEffect(() => {
+    if (enabled !== "on") return;
+    if ((source === "notes" || noteCourseId || source === "documents") && courses.status === "idle") loadCourses();
+    if ((source === "documents" || documentId) && documents.status === "idle") loadDocuments();
+  }, [source, noteCourseId, documentId, enabled, courses.status, documents.status, loadCourses, loadDocuments]);
+
+  // Never send a deep-linked question as general knowledge while its
+  // source is loading, missing, or inaccessible to the signed-in student.
+  const linkedList = documentId ? documents : courses;
+  const waiting = linkedList.status === "idle" || linkedList.status === "loading";
+  const needsSource = resolvingLink && (mode !== "practice" || material);
+  useEffect(() => {
+    if (!resolvingLink || linkedList.status !== "ready") return;
+    const id = documentId || noteCourseId;
+    if (!id || !linkedList.items.some(item => item.id === id)) return;
+    if (documentId) setDocumentIds([id]);
+    else setCourseId(id);
+    setResolvingLink(false);
+  }, [linkedList, resolvingLink, documentId, noteCourseId]);
+
+  useEffect(() => { if (enabled === "on" && mode === "practice" && quizzes.status === "idle") loadQuizzes(); }, [enabled, mode, quizzes.status, loadQuizzes]);
   useEffect(() => { if (quiz) loadQuestions(); }, [quiz, loadQuestions]);
 
   function chooseMode(next: TutorMode) {
+    if (mode === next) return;
     setMode(next);
     setError("");
     setReply(null);
     setGenReply(null);
     setGenSaveStates({});
-    if (next === "practice") setSourceKind("none");
+
   }
 
   function toggleDocument(id: string) {
+    setResolvingLink(false);
     setDocumentIds((current) => current.includes(id) ? current.filter((item) => item !== id)
       : current.length >= TUTOR_DOCUMENT_LIMIT ? current : [...current, id]);
   }
 
   async function ask() {
+    if (needsSource || locked) return;
     if (mode === "practice" && practiceKind === "material") {
       if (genSource === "documents" && !documentIds.length) {
         setError("Chọn ít nhất một tài liệu PDF, DOCX hoặc PPTX.");
@@ -361,7 +388,7 @@ function TutorWorkspace({ token }: { token: string }) {
     const built = buildTutorRequest({
       mode, question: mode === "practice" ? practiceQuestion?.prompt ?? "" : question, attempt,
       courseId: mode === "practice" ? quiz?.course_id ?? undefined : undefined,
-      source: sourceKind === "notes" ? { kind: "notes", courseId } : sourceKind === "documents" ? { kind: "documents", documentIds } : { kind: "none" },
+      source: mode === "practice" ? { kind: "none" } : sourceKind === "notes" ? { kind: "notes", courseId } : sourceKind === "documents" ? { kind: "documents", documentIds } : { kind: "none" },
     });
     if ("error" in built) { setError(built.error); return; }
     asking.current?.abort();
@@ -421,154 +448,261 @@ function TutorWorkspace({ token }: { token: string }) {
     }
   }
 
-  if (enabled === "checking") return <Card style={{ gap: 10, alignItems: "center" }}><ActivityIndicator color={C.indigo} /><Text style={{ color: C.muted }}>Đang kiểm tra gia sư AI…</Text></Card>;
-  if (enabled === "off") return (
-    <Card tint={C.lavender} style={{ gap: 10, maxWidth: 720 }}>
-      <Label>Gia sư AI chưa được bật</Label>
-      <Text style={{ color: C.muted, lineHeight: 22 }}>Máy chủ chưa bật AI Tutor (TUTOR_ENABLED) hoặc chưa kết nối được. Các chức năng học tập khác vẫn dùng bình thường.</Text>
-      <Action title="Kiểm tra lại" secondary onPress={() => { setEnabled("checking"); tutorApi.status().then((on) => setEnabled(on ? "on" : "off")).catch(() => setEnabled("off")); }} />
+  if (enabled === "checking") return (
+    <Card style={{ gap: 10, alignItems: "center" }}>
+      <ActivityIndicator color={C.indigo} />
+      <Text accessibilityLiveRegion="polite" style={s.muted}>Đang kiểm tra gia sư AI…</Text>
     </Card>
   );
+  if (enabled === "off") return (
+    <PracticeColumns aside={
+      <Card style={{ gap: 7 }}>
+        <Label>Tiếp tục học</Label>
+        <DestinationRow item={{ icon: "folder-open", label: "Đọc tài liệu", detail: "Mở lại tệp đã lưu", path: "/documents" }} navigate={path => router.push(path)} />
+        <DestinationRow item={{ icon: "notebook-pen", label: "Viết ghi chú", detail: "Ghi lại câu cần hỏi", path: { pathname: "/notes", params: { compose: "1" } } }} navigate={path => router.push(path)} />
+        <DestinationRow item={{ icon: "history", label: "Xem lại bài làm", detail: "Tìm câu sai để ôn lại", path: { pathname: "/practice", params: { history: "1" } } }} navigate={path => router.push(path)} />
+      </Card>
+    }>
+    <Card style={{ gap: 14 }}>
+      <StudyBanner title={connectionError ? "Chưa kết nối được" : "Gia sư AI chưa được bật"} resting
+        description={connectionError ? "Kiểm tra kết nối rồi thử lại." : "Bạn vẫn có thể đọc tài liệu và làm bài đã lưu."} />
+      <View style={s.actions}>
+        <Action title="Mở Luyện tập" icon="list-checks" compact onPress={() => router.push("/practice")} />
+        <Action title="Kiểm tra lại" icon="refresh-cw" secondary compact onPress={() => {
+          setEnabled("checking");
+          setConnectionError(false);
+          tutorApi.status().then((on) => setEnabled(on ? "on" : "off")).catch(() => { setConnectionError(true); setEnabled("off"); });
+        }} />
+      </View>
+    </Card>
+    </PracticeColumns>
+  );
 
-  const help = tutorModes.find((item) => item.mode === mode)?.help;
-  return (
-    <View style={{ gap: 16, maxWidth: 860 }}>
-      <Card style={{ gap: 14 }}>
-        <Label>Bạn cần gì?</Label>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          {tutorModes.map((item) => <Chip key={item.mode} label={item.label} selected={mode === item.mode} onPress={() => chooseMode(item.mode)} disabled={pending} />)}
+  function showSources() {
+    setPicker("source");
+  }
+
+  function chooseSource(kind: SourceKind) {
+    if (kind !== source) setResolvingLink(false);
+    setError("");
+    if (material && kind !== "none") setGenSource(kind);
+    else setSourceKind(kind);
+  }
+
+  function choosePracticeKind(next: "material" | "existing") {
+    if (practiceKind === next) return;
+    setPracticeKind(next);
+    setError("");
+    setReply(null);
+    setGenReply(null);
+  }
+
+  function chooseQuiz(next: QuizSet) {
+    if (next.id !== quiz?.id) {
+      setQuiz(next);
+      setPracticeQuestion(null);
+      setReply(null);
+      setGenSaveStates({});
+    }
+    setPicker(null);
+  }
+
+  const courseName = (id: string | null | undefined) => courses.status === "ready" ? courses.items.find((item) => item.id === id)?.title : undefined;
+  const selectedDocs = documents.status === "ready" ? documents.items.filter((item) => documentIds.includes(item.id)) : [];
+  const existing = mode === "practice" && !material;
+  const tabs = { ...s.actions, gap: compact ? 5 : 8 };
+  const actionTitle = material ? genReply ? "Tạo bộ câu mới (ngẫu nhiên)" : "Tạo câu hỏi trắc nghiệm" : existing ? "Tạo phương án mới" : "Hỏi gia sư";
+  const suggested = mode === "practice" ? material ? "Chọn nguồn và số câu. Bạn có thể lưu vào bộ sau khi làm bài."
+    : "Chọn câu đã có lời giải để tạo phương án mới." : tutorModes.find((item) => item.mode === mode)?.help;
+  const selectedSource = needsSource ? (waiting ? "Đang kiểm tra nguồn…" : "Chưa thể chọn học liệu")
+    : source === "notes" ? courseName(courseId) ?? "Mọi môn"
+    : source === "documents" ? selectedDocs.map((doc) => doc.original_name).join(", ") || "Chọn tài liệu"
+    : "Kiến thức chung";
+  const sourceDetail = needsSource ? (waiting ? "Đang tải danh sách của bạn." : "Không tìm thấy nguồn hoặc chưa tải được. Hãy chọn lại.")
+    : source === "notes" ? "Ghi chú của tôi" : source === "documents"
+    ? selectedDocs.length === 1 ? courseName(selectedDocs[0].course_id) ?? "Tài liệu của tôi" : "PDF, DOCX hoặc PPTX"
+    : "Không dùng học liệu";
+  const sourcePicker = (
+    <View style={{ gap: 7 }}>
+      <View style={s.between}>
+        <Text style={s.body}>Nguồn trả lời</Text>
+        <Action title="Thay đổi" icon="chevron-down" compact tone="quiet" onPress={showSources} disabled={locked} />
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Đổi nguồn: ${selectedSource}`} disabled={locked}
+        style={({ pressed }) => [s.inset, s.row, pressed && { backgroundColor: C.softLavender }]} onPress={showSources}>
+        <View style={{ backgroundColor: source === "notes" ? C.softYellow : C.lavender, width: 42, height: 42, justifyContent: "center", alignItems: "center", borderRadius: 14 }}>
+          <Icon name={source === "notes" ? "notebook-pen" : source === "documents" ? "file-text" : "globe"} size={21} color={C.deep} />
         </View>
-        {!!help && <Text style={{ color: C.muted }}>{help}</Text>}
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={s.body}>{selectedSource}</Text>
+          <Text style={s.small}>{sourceDetail}</Text>
+        </View>
+      </Pressable>
+    </View>
+  );
 
+  return (
+    <PracticeColumns aside={<>
+      <StudyBanner title="Học cùng Mây" description="Chọn học liệu để đối chiếu câu trả lời với nguồn của bạn." />
+      <Card style={{ gap: 4 }}>
+        <Label>Bạn cần gì?</Label>
+        <SelectRow icon="file-text" label="Giải thích từ học liệu" detail="Chọn tài liệu hoặc ghi chú" tint={C.softMint} disabled={locked}
+          onPress={() => { chooseMode("explain"); showSources(); }} />
+        <SelectRow icon="calculator" label="Kiểm tra lời giải" detail="Tìm bước sai đầu tiên" tint={C.softPeach} disabled={locked}
+          onPress={() => chooseMode("correct")} />
+        <SelectRow icon="list-checks" label="Tạo 3 câu trắc nghiệm" detail="Luyện tập từ học liệu" disabled={locked}
+          onPress={() => { chooseMode("practice"); choosePracticeKind("material"); setGenCount(3); showSources(); }} />
+      </Card>
+    </>}>
+      <Card style={{ gap: compact ? 13 : 16 }}>
+        <View style={tabs} accessibilityLabel="Bạn cần gì?">
+          {tutorModes.map((item) => (
+            <Chip key={item.mode} label={item.label} selected={mode === item.mode} strong
+              onPress={() => chooseMode(item.mode)} disabled={locked} />
+          ))}
+        </View>
         {mode === "practice" ? (
-          <View style={{ gap: 10 }}>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              <Chip label="Tạo từ Ghi chú / Tài liệu" selected={practiceKind === "material"} onPress={() => { setPracticeKind("material"); setError(""); setReply(null); setGenReply(null); }} disabled={pending} />
-              <Chip label="Từ câu hỏi có sẵn" selected={practiceKind === "existing"} onPress={() => { setPracticeKind("existing"); setError(""); setReply(null); setGenReply(null); }} disabled={pending} />
+          <>
+            <View style={tabs}>
+              <Chip label="Từ học liệu" accessibilityLabel="Tạo từ Ghi chú / Tài liệu" selected={material}
+                onPress={() => choosePracticeKind("material")} disabled={locked} />
+              <Chip label="Câu có sẵn" accessibilityLabel="Từ câu hỏi có sẵn" selected={existing}
+                onPress={() => choosePracticeKind("existing")} disabled={locked} />
             </View>
-            <Text style={{ color: C.ink, fontWeight: "700" }}>1. Chọn bộ câu hỏi {practiceKind === "material" ? "(để lưu câu AI tạo)" : ""}</Text>
-            {quizzes.status === "loading" && <ActivityIndicator color={C.indigo} />}
-            {quizzes.status === "error" && <Text style={{ color: C.danger }}>{quizzes.message}</Text>}
-            {quizzes.status === "ready" && (quizzes.items.length ? (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {quizzes.items.map((item) => <Chip key={item.id} label={item.title} selected={quiz?.id === item.id}
-                  onPress={() => { setQuiz(item); setPracticeQuestion(null); setReply(null); }} disabled={pending} />)}
-              </View>
-            ) : <Text style={{ color: C.muted }}>Chưa có bộ câu hỏi. Tạo ở mục Luyện tập trước để lưu kết quả.</Text>)}
-            {practiceKind === "existing" ? (
-              <>
-                {quiz && <Text style={{ color: C.ink, fontWeight: "700" }}>2. Chọn câu hỏi (cần có lời giải)</Text>}
-                {quiz && questions.status === "loading" && <ActivityIndicator color={C.indigo} />}
-                {quiz && questions.status === "error" && <Text style={{ color: C.danger }}>{questions.message}</Text>}
-                {quiz && questions.status === "ready" && (questions.items.length ? questions.items.map((item) => (
-                  <Chip key={item.id} label={`${item.prompt}${item.explanation ? "" : "  (chưa có lời giải)"}`} selected={practiceQuestion?.id === item.id}
-                    onPress={() => { setPracticeQuestion(item); setReply(null); }} disabled={pending || !item.explanation} />
-                )) : <Text style={{ color: C.muted }}>Bộ này chưa có câu hỏi.</Text>)}
-              </>
-            ) : (
-              <View style={{ gap: 10 }}>
-                <Text style={{ color: C.ink, fontWeight: "700" }}>2. Chọn nguồn tạo câu hỏi</Text>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  <Chip label="Tài liệu (PDF, DOCX, PPTX)" selected={genSource === "documents"} onPress={() => setGenSource("documents")} disabled={pending} />
-                  <Chip label="Ghi chú của tôi" selected={genSource === "notes"} onPress={() => setGenSource("notes")} disabled={pending} />
-                </View>
-                {genSource === "notes" && (
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    <Chip label="Mọi môn" selected={!courseId} onPress={() => setCourseId(undefined)} disabled={pending} />
-                    {courses.status === "loading" && <ActivityIndicator color={C.indigo} />}
-                    {courses.status === "error" && <Text style={{ color: C.danger }}>{courses.message}</Text>}
-                    {courses.status === "ready" && courses.items.map((course: Course) => (
-                      <Chip key={course.id} label={course.title} selected={courseId === course.id} onPress={() => setCourseId(course.id)} disabled={pending} />
-                    ))}
-                  </View>
-                )}
-                {genSource === "documents" && (
-                  <View style={{ gap: 8 }}>
-                    <Text style={{ color: C.muted }}>Chọn tối đa {TUTOR_DOCUMENT_LIMIT} tài liệu (PDF, DOCX, PPTX).</Text>
-                    {documents.status === "loading" && <ActivityIndicator color={C.indigo} />}
-                    {documents.status === "error" && <Text style={{ color: C.danger }}>{documents.message}</Text>}
-                    {documents.status === "ready" && (documents.items.length ? (
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                        {documents.items.map((document: Document) => <Chip key={document.id} label={document.original_name}
-                          selected={documentIds.includes(document.id)} onPress={() => toggleDocument(document.id)} disabled={pending} />)}
-                      </View>
-                    ) : <Text style={{ color: C.muted }}>Chưa có tài liệu PDF, DOCX hoặc PPTX nào.</Text>)}
-                  </View>
-                )}
-                <Field placeholder="Chủ đề muốn tập trung (không bắt buộc)" value={genTopic} onChangeText={setGenTopic} editable={!pending} />
-                <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                  <Text style={{ color: C.ink, fontWeight: "700" }}>Số câu:</Text>
+            <Text style={s.small}>{suggested}</Text>
+            {material && <>
+              {sourcePicker}
+              <Field label="Chủ đề muốn tập trung" placeholder="Chủ đề muốn tập trung (không bắt buộc)" value={genTopic} onChangeText={setGenTopic} editable={!locked} />
+              <View style={s.between}>
+                <Text style={s.body}>Số câu</Text>
+                <View style={tabs}>
                   {([3, 5, 10, 15, 20] as const).map((n) => (
-                    <Chip key={n} label={`${n} câu`} selected={genCount === n} onPress={() => setGenCount(n)} disabled={pending} />
+                    <Chip key={n} label={`${n} câu`} selected={genCount === n} onPress={() => setGenCount(n)} disabled={locked} />
                   ))}
                 </View>
               </View>
-            )}
-          </View>
-        ) : (
-          <>
-            <Field placeholder={mode === "correct" ? "Đề bài" : "Câu hỏi của bạn"} value={question} onChangeText={setQuestion} multiline editable={!pending} />
-            {mode === "correct" && <Field placeholder="Bài làm của bạn (mỗi bước một dòng)" value={attempt} onChangeText={setAttempt} multiline editable={!pending} />}
-            <Text style={{ color: C.ink, fontWeight: "700" }}>Nguồn trả lời</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              <Chip label="Kiến thức chung" selected={sourceKind === "none"} onPress={() => setSourceKind("none")} disabled={pending} />
-              <Chip label="Ghi chú của tôi" selected={sourceKind === "notes"} onPress={() => setSourceKind("notes")} disabled={pending} />
-              <Chip label="Tài liệu (PDF, DOCX, PPTX)" selected={sourceKind === "documents"} onPress={() => setSourceKind("documents")} disabled={pending} />
+            </>}
+            <View style={s.between}>
+              <Text style={s.body}>{material ? "Lưu vào bộ (tùy chọn)" : "Bộ câu hỏi"}</Text>
+              <Action title={quiz?.title ?? "Chọn bộ câu hỏi"} icon="layers" secondary compact onPress={() => setPicker("quiz")} disabled={locked} />
             </View>
-            {sourceKind !== "none" && <Text style={{ color: C.muted, lineHeight: 20 }}>Khi dùng học liệu, gia sư chỉ trích nguyên văn đoạn liên quan để tránh bịa nội dung.</Text>}
-            {sourceKind === "notes" && (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                <Chip label="Mọi môn" selected={!courseId} onPress={() => setCourseId(undefined)} disabled={pending} />
-                {courses.status === "loading" && <ActivityIndicator color={C.indigo} />}
-                {courses.status === "error" && <Text style={{ color: C.danger }}>{courses.message}</Text>}
-                {courses.status === "ready" && courses.items.map((course: Course) => (
-                  <Chip key={course.id} label={course.title} selected={courseId === course.id} onPress={() => setCourseId(course.id)} disabled={pending} />
-                ))}
-              </View>
-            )}
-            {sourceKind === "documents" && (
-              <View style={{ gap: 8 }}>
-                <Text style={{ color: C.muted }}>Chọn tối đa {TUTOR_DOCUMENT_LIMIT} tài liệu (PDF, DOCX, PPTX).</Text>
-                {documents.status === "loading" && <ActivityIndicator color={C.indigo} />}
-                {documents.status === "error" && <Text style={{ color: C.danger }}>{documents.message}</Text>}
-                {documents.status === "ready" && (documents.items.length ? (
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    {documents.items.map((document: Document) => <Chip key={document.id} label={document.original_name}
-                      selected={documentIds.includes(document.id)} onPress={() => toggleDocument(document.id)} disabled={pending} />)}
-                  </View>
-                ) : <Text style={{ color: C.muted }}>Chưa có tài liệu PDF, DOCX hoặc PPTX nào.</Text>)}
+            {existing && quiz && (
+              <View style={{ gap: 5 }}>
+                {questions.status === "loading" && <ActivityIndicator color={C.indigo} />}
+                {questions.status === "error" && <Text accessibilityRole="alert" style={{ color: C.danger }}>{questions.message}</Text>}
+                {questions.status === "ready" && (questions.items.length ? questions.items.map((item) => (
+                  <SelectRow key={item.id} icon="list-checks" label={item.prompt} detail={item.explanation ? undefined : "Chưa có lời giải"}
+                    selected={practiceQuestion?.id === item.id} onPress={() => { setPracticeQuestion(item); setReply(null); }}
+                    disabled={locked || !item.explanation} />
+                )) : <Text style={s.muted}>Bộ này chưa có câu hỏi.</Text>)}
               </View>
             )}
           </>
+        ) : (
+          <>
+            <Field label={mode === "correct" ? "Đề bài" : "Câu hỏi của bạn"} placeholder={mode === "correct" ? "Đề bài" : "Câu hỏi của bạn"}
+              value={question} onChangeText={setQuestion} multiline editable={!locked} style={{ minHeight: mode === "correct" ? 80 : 102 }} />
+            {mode === "correct" && <Field label="Bài làm của bạn" placeholder="Bài làm của bạn (mỗi bước một dòng)" value={attempt}
+              onChangeText={setAttempt} multiline editable={!locked} style={{ minHeight: 92 }} />}
+            {mode !== "explain" && <Text style={s.small}>{suggested}</Text>}
+            {sourcePicker}
+          </>
         )}
-
         {!!error && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-          <Action title={pending ? "Đang hỏi gia sư…" : mode === "practice" ? (practiceKind === "material" ? (genReply ? "Tạo bộ câu mới (ngẫu nhiên)" : "Tạo câu hỏi trắc nghiệm") : "Tạo phương án mới") : "Hỏi gia sư"} onPress={ask} disabled={pending} />
+        <View style={s.actions}>
+          <Action title={pending ? "Đang hỏi gia sư…" : actionTitle} icon="sparkles" compact={compact} onPress={ask} disabled={locked || needsSource} />
           {pending && <Action title="Hủy" secondary onPress={cancel} />}
         </View>
-        {pending && <Text style={{ color: C.muted }}>Gia sư đang suy nghĩ, thường mất vài giây.</Text>}
+        {pending && <View style={s.row}>
+          <ActivityIndicator color={C.indigo} />
+          <Text accessibilityLiveRegion="polite" style={{ ...s.small, flex: 1 }}>
+            {material ? `Đang tạo ${genCount} câu hỏi. Quá trình này có thể mất vài phút.` : "Đang xử lý câu hỏi. Bạn có thể hủy nếu không muốn chờ."}
+          </Text>
+        </View>}
       </Card>
-      {reply && <ReplyCard reply={reply} saveState={saveState}
+      {reply && <ReplyCard reply={reply} saveState={saveState} onSource={showSources}
         onSave={mode === "practice" && reply.practice && quiz ? savePractice : undefined} />}
-      {genReply && <GeneratedQuizCard reply={genReply} canSave={!!quiz} saveStates={genSaveStates}
-        onSaveOne={saveGeneratedOne} onSaveAll={saveAllGenerated} />}
-    </View>
+      {genReply && <GeneratedQuizCard reply={genReply} destination={quiz} onSelectDestination={() => setPicker("quiz")}
+        saveStates={genSaveStates} onSaveOne={saveGeneratedOne} onSaveAll={saveAllGenerated} />}
+      {picker === "source" && (
+        <Sheet title="Nguồn học liệu" onClose={() => setPicker(null)}>
+          <View style={tabs}>
+            <Chip label="Tài liệu" accessibilityLabel="Tài liệu (PDF, DOCX, PPTX)" selected={source === "documents"} onPress={() => chooseSource("documents")} />
+            <Chip label="Ghi chú" accessibilityLabel="Ghi chú của tôi" selected={source === "notes"} onPress={() => chooseSource("notes")} />
+            {!material && <Chip label="Kiến thức chung" selected={source === "none"} onPress={() => chooseSource("none")} />}
+          </View>
+          {source === "none" && <Text style={s.muted}>Gia sư sẽ trả lời dựa trên kiến thức chung.</Text>}
+          {source === "notes" && (
+            <View>
+              <SelectRow icon="notebook-pen" label="Mọi môn" selected={!needsSource && !courseId} onPress={() => { setResolvingLink(false); setCourseId(undefined); }} />
+              {courses.status === "loading" && <ActivityIndicator color={C.indigo} />}
+              {courses.status === "error" && <>
+                <Text accessibilityRole="alert" style={{ color: C.danger }}>{courses.message}</Text>
+                <Action title="Thử tải lại môn học" secondary onPress={loadCourses} />
+              </>}
+              {courses.status === "ready" && courses.items.map((course) => (
+                <SelectRow key={course.id} icon="notebook-pen" label={course.title} selected={course.id === courseId} onPress={() => { setResolvingLink(false); setCourseId(course.id); }} />
+              ))}
+            </View>
+          )}
+          {source === "documents" && (
+            <View>
+              <Text style={s.small}>Đã chọn {documentIds.length}/{TUTOR_DOCUMENT_LIMIT} tài liệu. Chọn PDF có lớp chữ, DOCX hoặc PPTX.</Text>
+              {documents.status === "loading" && <ActivityIndicator color={C.indigo} />}
+              {documents.status === "error" && <>
+                <Text accessibilityRole="alert" style={{ color: C.danger }}>{documents.message}</Text>
+                <Action title="Thử tải lại tài liệu" secondary onPress={loadDocuments} />
+              </>}
+              {documents.status === "ready" && (documents.items.length ? documents.items.map((doc) => (
+                <SelectRow key={doc.id} icon="file-text" label={doc.original_name} detail={courseName(doc.course_id)}
+                  selected={documentIds.includes(doc.id)} disabled={!documentIds.includes(doc.id) && documentIds.length >= TUTOR_DOCUMENT_LIMIT}
+                  onPress={() => toggleDocument(doc.id)} />
+              )) : <Text style={s.muted}>Chưa có tài liệu PDF, DOCX hoặc PPTX nào.</Text>)}
+            </View>
+          )}
+          <Action title="Xong" icon="check" onPress={() => setPicker(null)} />
+        </Sheet>
+      )}
+      {picker === "quiz" && (
+        <Sheet title={material ? "Chọn bộ để lưu câu hỏi" : "Chọn bộ câu hỏi"} onClose={() => setPicker(null)}>
+          {quizzes.status === "loading" && <ActivityIndicator color={C.indigo} />}
+          {quizzes.status === "error" && <>
+            <Text accessibilityRole="alert" style={{ color: C.danger }}>{quizzes.message}</Text>
+            <Action title="Thử tải lại bộ câu hỏi" secondary onPress={loadQuizzes} />
+          </>}
+          {quizzes.status === "ready" && (quizzes.items.length ? (
+            <View>
+              {quizzes.items.map((item) => <SelectRow key={item.id} icon="layers" label={item.title}
+                detail={item.course_title ?? "Chưa thuộc môn học"} selected={item.id === quiz?.id} onPress={() => chooseQuiz(item)} />)}
+            </View>
+          ) : <Text style={s.muted}>Chưa có bộ câu hỏi. Tạo ở mục Luyện tập trước để lưu câu hỏi.</Text>)}
+          <Action title="Mở Luyện tập" icon="list-checks" secondary onPress={() => { setPicker(null); router.push("/practice"); }} />
+          <Action title="Làm mới danh sách" icon="refresh-cw" tone="quiet" onPress={loadQuizzes} disabled={quizzes.status === "loading"} />
+        </Sheet>
+      )}
+    </PracticeColumns>
   );
 }
 
 export default function Tutor() {
   const router = useRouter();
   const { token, demo } = useAuth();
+  const params = useLocalSearchParams<{ document_id?: string; course_id?: string; mode?: string }>();
+  const documentId = typeof params.document_id === "string" ? params.document_id : undefined;
+  const noteCourseId = typeof params.course_id === "string" ? params.course_id : undefined;
+  const practice = params.mode === "practice";
   return (
     <Shell>
-      <Heading sub="Hỏi bài, nhờ sửa bài làm hoặc tạo câu luyện tập từ học liệu của chính bạn.">Gia sư AI ✦</Heading>
+      <Heading sub="Hiểu bài từ chính học liệu của bạn.">Gia sư AI</Heading>
       {demo || !token ? (
         <Card style={{ gap: 12, maxWidth: 720 }}>
-          <Text style={{ color: C.muted }}>Đăng nhập để hỏi gia sư bằng ghi chú, tài liệu và bộ câu hỏi của bạn.</Text>
+          <Text style={s.muted}>Đăng nhập để hỏi gia sư bằng ghi chú, tài liệu và bộ câu hỏi của bạn.</Text>
           <Action title="Đăng nhập / tạo tài khoản" onPress={() => router.push("/sign-in")} />
         </Card>
-      ) : <TutorWorkspace key={token} token={token} />}
+      ) : (
+        <TutorWorkspace key={JSON.stringify([token, documentId, noteCourseId, practice])}
+          token={token} practice={practice} documentId={documentId} noteCourseId={noteCourseId} />
+      )}
     </Shell>
   );
 }

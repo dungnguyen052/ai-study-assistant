@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { validateQuestionInput, type QuestionInput, type QuizQuestion } from "../lib/practice";
 import { C } from "../theme/tokens";
-import { Action, Card, Field, Label } from "./ui";
+import { practiceStyles as s } from "./practice-ui";
+import { Action, Field, Icon, IconButton, Sheet, Text } from "./ui";
 
 type Props = {
   question?: QuizQuestion;
@@ -58,49 +59,55 @@ export function PracticeQuestionForm({ question, busy, disabled, serverError, on
   }
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: "rgba(38,48,73,0.4)", justifyContent: "center", alignItems: "center", padding: 16 }}>
-        <Card style={{ width: "100%", maxWidth: 620, maxHeight: "94%" }}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12 }}>
-            <Label>{question ? "Chỉnh sửa câu hỏi" : "Thêm câu hỏi"}</Label>
-            <Field placeholder="Nội dung câu hỏi" value={prompt} onChangeText={setPrompt} multiline editable={!locked} />
-            <Text style={{ color: C.muted }}>Nhập 2–6 phương án và chọn một đáp án đúng.</Text>
-            {options.map((option, index) => {
-              const letter = letters[index];
-              const checked = option.key === correctKey;
-              return (
-                <View key={option.key} style={{ padding: 10, borderRadius: 14, backgroundColor: C.canvas, gap: 8 }}>
-                  <Field placeholder={`Phương án ${letter}`} value={option.text} onChangeText={(text) => setChoices((current) => ({
-                    ...current,
-                    options: current.options.map((item) => item.key === option.key ? { ...item, text } : item),
-                  }))} editable={!locked} />
-                  <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                    <Pressable
-                      accessibilityRole="radio"
-                      accessibilityLabel={`Đáp án đúng ${letter}`}
-                      aria-checked={checked}
-                      accessibilityState={{ checked, disabled: locked }}
-                      onPress={() => setChoices((current) => ({ ...current, correctKey: option.key }))}
-                      disabled={locked}
-                      style={{ borderRadius: 12, borderWidth: 1, borderColor: checked ? C.indigo : C.stroke, backgroundColor: checked ? C.softMint : C.white, minHeight: 44, justifyContent: "center", paddingHorizontal: 12 }}
-                    >
-                      <Text style={{ color: C.indigo, fontWeight: "700" }}>{checked ? "● Đáp án đúng" : "○ Chọn đáp án đúng"}</Text>
-                    </Pressable>
-                    {options.length > 2 && <Action title={`Bỏ phương án ${letter}`} onPress={() => removeOption(option.key)} secondary disabled={locked} />}
-                  </View>
-                </View>
-              );
-            })}
-            {options.length < letters.length && <Action title="Thêm phương án" onPress={addOption} secondary disabled={locked} />}
-            <Field placeholder="Giải thích (không bắt buộc)" value={explanation} onChangeText={setExplanation} multiline editable={!locked} />
-            {!!(validationError || serverError) && <Text accessibilityRole="alert" style={{ color: C.danger }}>{validationError || serverError}</Text>}
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-              <Action title={busy ? "Đang lưu…" : "Lưu câu hỏi"} onPress={save} disabled={locked} />
-              <Action title="Hủy" onPress={onCancel} secondary disabled={busy} />
+    <Sheet title={question ? "Chỉnh sửa câu hỏi" : "Thêm câu hỏi"} onClose={onCancel}>
+      <Field label="Nội dung câu hỏi" placeholder="Nội dung câu hỏi" value={prompt} onChangeText={setPrompt}
+        multiline editable={!locked} style={{ minHeight: 66 }} />
+      <View style={s.between}>
+        <Text style={s.small}>Từ 2 đến 6 phương án</Text>
+        <IconButton label="Thêm phương án" name="plus" outlined onPress={addOption} disabled={locked || options.length >= letters.length} />
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+        {options.map((option, index) => {
+          const label = `Phương án ${letters[index]}`;
+          return (
+            <View key={option.key} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 130, gap: 3 }}>
+              <View style={s.between}>
+                <Text style={s.small}>{label}</Text>
+                {options.length > 2 && <IconButton label={`Bỏ phương án ${letters[index]}`} name="minus" disabled={locked} onPress={() => removeOption(option.key)} />}
+              </View>
+              <Field placeholder={label} value={option.text} onChangeText={(text) => setChoices((current) => ({
+                ...current,
+                options: current.options.map((item) => item.key === option.key ? { ...item, text } : item),
+              }))} editable={!locked} />
             </View>
-          </ScrollView>
-        </Card>
-      </KeyboardAvoidingView>
-    </Modal>
+          );
+        })}
+      </View>
+      <Text style={s.body}>Đáp án đúng</Text>
+      <View style={s.actions} accessibilityRole="radiogroup" accessibilityLabel="Đáp án đúng">
+        {options.map(({ key }, index) => {
+          const checked = key === correctKey;
+          return (
+            <Pressable key={key} accessibilityRole="radio" accessibilityLabel={`Đáp án đúng ${letters[index]}`}
+              aria-checked={checked} accessibilityState={{ checked, disabled: locked }} disabled={locked}
+              onPress={() => setChoices((current) => ({ ...current, correctKey: key }))}
+              style={({ pressed }) => ({
+                ...s.row, borderRadius: 12, borderWidth: 1, borderColor: checked ? C.green : C.border, minHeight: 44,
+                backgroundColor: checked ? C.softMint : pressed ? C.mist : C.white, justifyContent: "center", paddingHorizontal: 13,
+              })}>
+              <Icon name={checked ? "circle-check" : "circle"} size={17} color={checked ? C.green : C.muted} />
+              <Text style={{ ...s.body, color: checked ? C.green : C.ink }}>{letters[index]}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Field label="Giải thích" placeholder="Giải thích (không bắt buộc)" value={explanation} onChangeText={setExplanation}
+        multiline editable={!locked} style={{ minHeight: 76 }} />
+      {!!(validationError || serverError) && <Text accessibilityRole="alert" style={{ color: C.danger }}>{validationError || serverError}</Text>}
+      <View style={s.actions}>
+        <Action title={busy ? "Đang lưu…" : "Lưu câu hỏi"} icon="check" onPress={save} disabled={locked} />
+        <Action title="Hủy" onPress={onCancel} secondary disabled={busy} />
+      </View>
+    </Sheet>
   );
 }

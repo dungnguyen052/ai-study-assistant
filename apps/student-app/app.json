@@ -6,7 +6,7 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "backgroundColor": "#FBF8F2",
+    "backgroundColor": "#FBFAF6",
     "newArchEnabled": true,
     "web": {"bundler": "metro", "name": "AI Study Assistant"},
     "ios": {"supportsTablet": true, "bundleIdentifier": "com.example.aistudyassistant"},

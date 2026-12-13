@@ -1,11 +1,13 @@
 import { useCallback, useRef, useState } from "react";
 import { useFocusEffect, useRouter } from "expo-router";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, View, useWindowDimensions } from "react-native";
 import { Shell } from "../src/components/shell";
-import { Action, Card, Heading, Label } from "../src/components/ui";
+import { AttemptRow } from "../src/components/practice-history";
+import { PracticeColumns, practiceStyles as s } from "../src/components/practice-ui";
+import { Action, Card, Heading, Icon, Label, Pill, Text } from "../src/components/ui";
 import { useAuth } from "../src/lib/auth";
 import { loadWithTimeout } from "../src/lib/load";
-import { practiceApi, practiceErrorMessage, type PracticeProgress, type PracticeSummary } from "../src/lib/practice";
+import { practiceApi, practiceErrorMessage, type PracticeProgress } from "../src/lib/practice";
 import { C } from "../src/theme/tokens";
 
 type Ready = {
@@ -62,10 +64,11 @@ export default function Progress() {
   }, [load]));
 
   const data = state.status === "ready" ? state.data : null;
+  const missed = data ? data.question_count - data.correct_count : 0;
 
   return (
     <Shell>
-      <Heading sub="Kết quả từ các lượt luyện tập bạn đã nộp.">Tiến độ học tập 🌿</Heading>
+      <Heading sub="Chỉ tính những lượt đã nộp trong Luyện tập.">Tiến độ học tập</Heading>
       {demo || !token ? (
         <Card style={{ gap: 12 }}>
           <Text style={{ color: C.muted }}>Đăng nhập để xem tiến độ luyện tập của bạn.</Text>
@@ -94,38 +97,59 @@ export default function Progress() {
           {data && data.attempt_count > 0 && (
             <>
               <ProgressTotals data={data} />
-              <Card style={{ gap: 12 }}>
-                <Label>Kết quả gần đây</Label>
-                {data.recent_attempts.map((attempt) => (
-                  <ResultRow
-                    key={attempt.id}
-                    attempt={attempt}
-                    latest={attempt.id === data.latest_attempt?.id}
-                    onOpen={() => router.push({ pathname: "/practice", params: { attempt_id: attempt.id } })}
-                  />
-                ))}
-              </Card>
-              <Card style={{ gap: 12 }}>
-                <Label>Theo môn học</Label>
-                {data.courses.map((course) => (
-                  <View key={course.course_id ?? "unassigned"} style={{ borderBottomWidth: 1, borderColor: C.stroke, paddingVertical: 9, gap: 5 }}>
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                      <Text style={{ color: C.ink, fontWeight: "800" }}>{course.course_title ?? "Chưa thuộc môn học"}</Text>
-                      {course.course_id && !course.course_exists && <Text style={{ color: C.muted, fontSize: 12 }}>Đã xóa môn học</Text>}
-                    </View>
-                    <Text style={{ color: C.muted }}>{numberFormat.format(course.attempt_count)} lượt đã nộp · {numberFormat.format(course.correct_count)}/{numberFormat.format(course.question_count)} câu đúng · {percent(course.accuracy)}</Text>
+              <PracticeColumns aside={<>
+                <Card style={{ gap: 14 }}>
+                  <Label>Cách tính tỉ lệ đúng</Label>
+                  <Text style={s.muted}>{numberFormat.format(data.correct_count)}/{numberFormat.format(data.question_count)} câu đúng từ tất cả lượt đã nộp.</Text>
+                  <View style={{ ...s.row, gap: 3 }}>
+                    {data.correct_count > 0 && <View style={{ flex: data.correct_count, height: 10, borderRadius: 8, backgroundColor: C.green }} />}
+                    {missed > 0 && <View style={{ flex: missed, height: 10, borderRadius: 8, backgroundColor: C.peach }} />}
                   </View>
-                ))}
-                {state.status === "ready" && !!state.moreError && <Text accessibilityRole="alert" style={{ color: C.danger }}>{state.moreError}</Text>}
-                {state.status === "ready" && data.has_more_courses && (
-                  <Action
-                    title={state.loadingMore ? "Đang tải thêm…" : state.moreError ? "Thử tải thêm môn học" : "Xem thêm môn học"}
-                    onPress={() => load(state)}
-                    disabled={state.loadingMore}
-                    secondary
-                  />
-                )}
-              </Card>
+                  <View style={s.between}>
+                    <Text style={s.small}>{numberFormat.format(data.correct_count)} đúng</Text>
+                    <Text style={s.small}>{numberFormat.format(missed)} sai hoặc bỏ trống</Text>
+                  </View>
+                </Card>
+                <Card style={{ gap: 12 }}>
+                  <Label>Theo môn học</Label>
+                  {data.courses.map((course, index) => {
+                    const id = course.course_id;
+                    const content = <View style={{ flex: 1, gap: 4 }}>
+                      <Text style={s.body}>{course.course_title ?? "Chưa thuộc môn học"}</Text>
+                      {id && !course.course_exists && <Text style={s.small}>Đã xóa môn học</Text>}
+                      <Text style={s.small}>{numberFormat.format(course.attempt_count)} lượt đã nộp · {numberFormat.format(course.correct_count)}/{numberFormat.format(course.question_count)} câu đúng · {percent(course.accuracy)}</Text>
+                    </View>;
+                    const style = { ...s.row, borderTopWidth: index ? 1 : 0, borderColor: C.stroke, paddingVertical: 9 };
+                    return id && course.course_exists ? (
+                      <Pressable key={id} accessibilityRole="button" accessibilityHint="Mở môn học"
+                        onPress={() => router.push({ pathname: "/course/[id]", params: { id } })}
+                        style={({ pressed }) => [style, pressed && { backgroundColor: C.softLavender }]}>
+                        {content}
+                        <Icon name="chevron-right" size={17} color={C.ink} />
+                      </Pressable>
+                    ) : <View key={id ?? "unassigned"} style={style}>{content}</View>;
+                  })}
+                  {state.status === "ready" && !!state.moreError && <Text accessibilityRole="alert" style={{ color: C.danger }}>{state.moreError}</Text>}
+                  {state.status === "ready" && data.has_more_courses && (
+                    <Action title={state.loadingMore ? "Đang tải thêm…" : state.moreError ? "Thử tải thêm môn học" : "Xem thêm môn học"}
+                      onPress={() => load(state)} disabled={state.loadingMore} secondary />
+                  )}
+                </Card>
+              </>}>
+                <Card style={{ gap: 6 }}>
+                  <View style={s.between}>
+                    <Label>{data.attempt_count > recentLimit ? "Kết quả gần đây" : "Lịch sử luyện tập"}</Label>
+                    <Pill tint={C.lavender}>{numberFormat.format(data.attempt_count)} lượt</Pill>
+                  </View>
+                  {data.recent_attempts.map((attempt, index) => (
+                    <AttemptRow key={attempt.id} attempt={attempt} progress first={index === 0}
+                      latest={attempt.id === data.latest_attempt?.id}
+                      onOpen={() => router.push({ pathname: "/practice", params: { attempt_id: attempt.id } })} />
+                  ))}
+                  {data.attempt_count > recentLimit && <Action title="Xem toàn bộ lịch sử" icon="history" secondary
+                    onPress={() => router.push({ pathname: "/practice", params: { history: "1" } })} />}
+                </Card>
+              </PracticeColumns>
             </>
           )}
         </View>
@@ -135,42 +159,26 @@ export default function Progress() {
 }
 
 function ProgressTotals({ data }: { data: PracticeProgress }) {
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width < 640;
+  const columns = width >= 1050 && fontScale < 1.3 ? 4 : width < 350 || fontScale > 1.5 ? 1 : 2;
   const metrics = [
-    { label: "Tổng lượt đã nộp", value: numberFormat.format(data.attempt_count), tint: C.lavender },
-    { label: "Lượt làm bộ gốc", value: numberFormat.format(data.original_count), tint: C.softMint },
-    { label: "Lượt ôn câu sai", value: numberFormat.format(data.review_count), tint: C.softPeach },
-    { label: "Tỉ lệ trả lời đúng", value: percent(data.accuracy), tint: C.softYellow },
+    { label: "Tổng lượt đã nộp", value: numberFormat.format(data.attempt_count), tint: C.lavender, icon: "list-checks" },
+    { label: "Lượt làm bộ gốc", value: numberFormat.format(data.original_count), tint: C.softYellow, icon: "book-open" },
+    { label: "Lượt ôn câu sai", value: numberFormat.format(data.review_count), tint: C.softPeach, icon: "rotate-ccw" },
+    { label: "Tỉ lệ trả lời đúng", value: percent(data.accuracy), tint: C.softMint, icon: "target" },
   ];
   return (
-    <View style={{ gap: 9 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-        {metrics.map(({ label, value, tint }) => (
-          <Card key={label} tint={tint} style={{ flexBasis: 127, flexGrow: 1, gap: 6 }}>
-            <Text style={{ color: C.indigo, fontSize: 26, fontWeight: "900" }}>{value}</Text>
-            <Text style={{ color: C.ink, fontWeight: "700" }}>{label}</Text>
-          </Card>
-        ))}
-      </View>
-      <Text style={{ color: C.muted }}>
-        {numberFormat.format(data.correct_count)}/{numberFormat.format(data.question_count)} câu đúng từ tất cả lượt đã nộp.
-      </Text>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: compact ? 10 : 14 }}>
+      {metrics.map(({ label, value, tint, icon }) => (
+        <View key={label} style={{ flexBasis: columns === 4 ? "22%" : columns === 2 ? "46%" : "100%", flexGrow: 1, borderRadius: 19, backgroundColor: tint, padding: compact ? 14 : 20, gap: 6 }}>
+          <Text face="heading" style={{ color: C.ink, fontSize: compact ? 25 : 29, fontWeight: "800" }}>{value}</Text>
+          <View style={{ ...s.row, gap: 7 }}>
+            <Icon name={icon} size={17} color={C.ink} />
+            <Text style={{ ...s.small, flexShrink: 1 }}>{label}</Text>
+          </View>
+        </View>
+      ))}
     </View>
-  );
-}
-
-function ResultRow({ attempt, latest, onOpen }: { attempt: PracticeSummary; latest: boolean; onOpen: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Xem kết quả ${attempt.quiz_title}`}
-      onPress={onOpen}
-      style={{ gap: 5, padding: 12, backgroundColor: latest ? C.softMint : C.white, borderRadius: 14, borderWidth: 1, borderColor: C.stroke }}
-    >
-      {latest && <Text style={{ color: C.indigo, fontWeight: "800", fontSize: 12 }}>Lượt gần nhất</Text>}
-      <Text style={{ color: C.ink, fontWeight: "800" }}>{attempt.quiz_title}</Text>
-      <Text style={{ color: C.muted }}>{attempt.course_title ?? "Chưa thuộc môn học"} · {attempt.source_attempt_id ? "Ôn câu sai" : "Bộ câu hỏi gốc"}</Text>
-      <Text style={{ color: C.indigo, fontWeight: "700" }}>{attempt.correct_count}/{attempt.question_count} câu đúng · {percent(attempt.score)}</Text>
-      <Text style={{ color: C.muted }}>{new Date(attempt.submitted_at).toLocaleString("vi-VN")}</Text>
-    </Pressable>
   );
 }

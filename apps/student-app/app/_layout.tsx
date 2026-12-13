@@ -1,10 +1,11 @@
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, View } from "react-native";
+import { useFonts } from "expo-font";
 import { AuthProvider, useAuth } from "../src/lib/auth";
-import { Action } from "../src/components/ui";
-import { C } from "../src/theme/tokens";
+import { Action, Text } from "../src/components/ui";
+import { C, fonts } from "../src/theme/tokens";
 
 function SessionRoutes() {
   const { status, token, message, restore } = useAuth();
@@ -17,7 +18,7 @@ function SessionRoutes() {
       {status === "unavailable" && <Action title="Thử lại" onPress={() => void restore()} />}
     </View>;
   }
-  return <Stack key={token ?? status} screenOptions={{ headerShown: false }}>
+  return <Stack key={token ?? status} screenOptions={{ headerShown: false, statusBarStyle: "dark", contentStyle: { backgroundColor: C.paper } }}>
     <Stack.Protected guard={status === "authenticated" || status === "demo"}>
       {["index", "courses", "course/[id]", "documents", "notes", "practice", "progress", "profile", "tutor"].map(name =>
         <Stack.Screen name={name} key={name} />)}
@@ -27,11 +28,16 @@ function SessionRoutes() {
 }
 
 export default function RootLayout() {
+  const [ready, fontError] = useFonts(fonts);
   return (
     <SafeAreaProvider>
       <AuthProvider>
         <StatusBar style="dark" />
-        <SessionRoutes />
+        {ready || fontError ? <SessionRoutes /> : (
+          <View style={{ flex: 1, backgroundColor: C.paper, justifyContent: "center" }}>
+            <ActivityIndicator color={C.indigo} />
+          </View>
+        )}
       </AuthProvider>
     </SafeAreaProvider>
   );

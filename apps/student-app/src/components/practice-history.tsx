@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, View, useWindowDimensions } from "react-native";
 import { loadWithTimeout } from "../lib/load";
 import { practiceApi, practiceErrorMessage, type PracticeResult, type PracticeSummary } from "../lib/practice";
 import { C } from "../theme/tokens";
-import { Action, Card, Label } from "./ui";
+import { ResultSummary, ReviewStatus, practiceStyles as s } from "./practice-ui";
+import { Action, Card, Heading, Icon, Label, Text } from "./ui";
 
 const pageSize = 10;
 const scoreFormat = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 });
@@ -57,9 +58,12 @@ export function PracticeHistory({ token, openingId, onOpen, onBack }: HistoryPro
   }, [load]);
 
   return (
-    <Card style={{ maxWidth: 720, gap: 14 }}>
-      <Label>Lịch sử luyện tập</Label>
-      <Action title="Về bộ câu hỏi" onPress={onBack} disabled={!!openingId} secondary />
+    <View style={s.centered}>
+      <View style={s.between}>
+        <Heading>Lịch sử luyện tập</Heading>
+        <Action title="Về bộ câu hỏi" icon="arrow-left" onPress={onBack} disabled={!!openingId} secondary compact />
+      </View>
+      <Card>
       {!!error && <>
         <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>
         <Action title="Thử tải lại lịch sử" onPress={() => load(items.length > 0)} disabled={loading} secondary />
@@ -69,19 +73,46 @@ export function PracticeHistory({ token, openingId, onOpen, onBack }: HistoryPro
         <Text style={{ color: C.muted }}>Đang tải lịch sử…</Text>
       </View>}
       {!loading && !error && items.length === 0 && <Text style={{ color: C.muted }}>Kết quả sẽ xuất hiện ở đây sau khi bạn nộp bài.</Text>}
-      {items.map((item) => (
-        <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Xem kết quả ${item.quiz_title}`}
-          disabled={!!openingId} onPress={() => onOpen(item.id)}
-          style={{ gap: 5, padding: 12, borderWidth: 1, borderColor: C.stroke, borderRadius: 14, backgroundColor: C.white }}>
-          <Text style={{ color: C.ink, fontWeight: "800" }}>{item.quiz_title}</Text>
-          {item.course_title && <Text style={{ color: C.muted }}>{item.course_title}</Text>}
-          {item.source_attempt_id && <Text style={{ color: C.muted }}>Lượt ôn câu sai</Text>}
-          <Text style={{ color: C.indigo, fontWeight: "700" }}>{item.correct_count}/{item.question_count} đúng · {scoreFormat.format(item.score)}%</Text>
-          <Text style={{ color: C.muted }}>{openingId === item.id ? "Đang mở kết quả…" : new Date(item.submitted_at).toLocaleString("vi-VN")}</Text>
-        </Pressable>
+      {items.map((item, index) => (
+        <AttemptRow key={item.id} attempt={item} first={index === 0} opening={openingId === item.id}
+          disabled={!!openingId} onOpen={() => onOpen(item.id)} />
       ))}
       {hasMore && !error && <Action title="Xem thêm kết quả" onPress={() => load(true)} disabled={loading || !!openingId} secondary />}
-    </Card>
+      </Card>
+    </View>
+  );
+}
+
+export function AttemptRow({ attempt, disabled, opening, first, progress, latest, onOpen }: {
+  attempt: PracticeSummary; disabled?: boolean; opening?: boolean; first?: boolean; progress?: boolean; latest?: boolean; onOpen: () => void;
+}) {
+  const review = !!attempt.source_attempt_id;
+  const { width } = useWindowDimensions();
+  const compact = width < 640;
+  const kind = review ? "Ôn câu sai" : "Bài gốc";
+  const time = new Date(attempt.submitted_at).toLocaleString("vi-VN", {
+    day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+  const result = `${attempt.correct_count}/${attempt.question_count} ${progress ? "câu đúng" : "đúng"} · ${scoreFormat.format(attempt.score)}%`;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Xem kết quả ${attempt.quiz_title}`}
+      accessibilityHint={`${latest ? "Lượt gần nhất. " : ""}${kind}, ${time}, ${result}`}
+      disabled={disabled} onPress={onOpen} style={({ pressed }) => ({
+        ...s.row, borderTopWidth: first ? 0 : 1, borderColor: C.stroke, paddingVertical: 14,
+        backgroundColor: pressed ? C.softLavender : C.white,
+      })}>
+      <View style={{ width: compact ? 39 : 44, height: compact ? 39 : 44, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: review ? C.softMint : C.lavender }}>
+        <Icon name={review ? "rotate-ccw" : "book-open"} color={review ? C.green : C.indigo} size={20} />
+      </View>
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text style={s.body}>{attempt.quiz_title}</Text>
+        <Text style={s.small}>{opening ? "Đang mở kết quả…" : `${kind} · ${time}`}</Text>
+        {!!attempt.course_title && <Text style={s.small}>{attempt.course_title}</Text>}
+        {compact && <Text style={{ ...s.small, color: C.indigo, fontWeight: "800" }}>{result}</Text>}
+      </View>
+      {!compact && <Text style={{ ...s.body, color: C.indigo }}>{result}</Text>}
+      <Icon name="chevron-right" size={16} color={C.ink} />
+    </Pressable>
   );
 }
 
@@ -96,69 +127,52 @@ type ResultProps = {
 };
 
 export function PracticeResultCard({ result, starting, origin, onAgain, onReviewWrong, onHistory, onBack }: ResultProps) {
-  const [expanded, setExpanded] = useState(origin !== "submitted");
+  const [expanded, setExpanded] = useState(true);
   const { quiz_id, correct_count, question_count, blank_count } = result;
-  const stats = [
-    ["Tổng số câu", question_count],
-    ["Số câu đúng", correct_count],
-    ["Số câu sai", question_count - correct_count - blank_count],
-    ["Bỏ trống", blank_count],
-  ] as const;
-
+  const wrong = question_count - correct_count;
   return (
-    <Card tint={C.softMint} style={{ maxWidth: 720, gap: 16 }}>
-      <Label>Kết quả luyện tập</Label>
-      <Text style={{ color: C.ink, fontSize: 19, fontWeight: "800" }}>{result.quiz_title}</Text>
-      {result.course_title && <Text style={{ color: C.muted }}>Môn khi làm · {result.course_title}</Text>}
-      <Text style={{ color: C.muted }}>Ngày làm · {new Date(result.started_at).toLocaleString("vi-VN")}</Text>
-      {result.source_attempt_id && <Text style={{ color: C.muted }}>Lượt ôn câu sai</Text>}
-      <Text style={{ color: C.indigo, fontSize: 44, fontWeight: "900" }}>{scoreFormat.format(result.score)}%</Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-        {stats.map(([label, value]) => (
-          <View key={label} style={{ flexBasis: 132, flexGrow: 1, gap: 4, borderRadius: 12, padding: 10, backgroundColor: C.white }}>
-            <Text style={{ color: C.muted }}>{label}</Text>
-            <Text style={{ color: C.ink, fontWeight: "800", fontSize: 20 }}>{value}</Text>
-          </View>
-        ))}
+    <View style={s.centered}>
+      <View style={{ alignSelf: "flex-start" }}>
+        <Action title={origin === "progress" ? "Về tiến độ" : origin === "history" ? "Về lịch sử" : "Lịch sử luyện tập"}
+          icon="chevron-left" onPress={onHistory} disabled={starting} tone="quiet" />
       </View>
-      <Text accessibilityLiveRegion="polite" style={{ color: C.muted }}>Kết quả đã lưu trong lịch sử luyện tập.</Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Action title={expanded ? "Thu gọn bài làm" : "Xem lại bài làm"} onPress={() => setExpanded(!expanded)} disabled={starting} secondary />
-        {correct_count < question_count && <Action title="Ôn lại câu sai" onPress={onReviewWrong} disabled={starting} />}
-        {quiz_id && <Action title={starting ? "Đang bắt đầu…" : "Luyện tập lại"} onPress={() => onAgain(quiz_id)} disabled={starting} />}
-        <Action title={origin === "progress" ? "Về tiến độ" : origin === "history" ? "Về lịch sử" : "Lịch sử luyện tập"} onPress={onHistory} disabled={starting} secondary />
-        <Action title="Về bộ câu hỏi" onPress={onBack} disabled={starting} secondary />
+      <ResultSummary kind={result.source_attempt_id ? "Lượt ôn câu sai" : "Bài gốc"} title={result.quiz_title}
+        correct={correct_count} total={question_count} score={result.score}>
+        <Text style={s.small}>{[result.course_title, new Date(result.started_at).toLocaleString("vi-VN")].filter(Boolean).join(" · ")}</Text>
+        <Text style={{ ...s.small, color: C.ink }}>Đúng {correct_count} · Sai {wrong - blank_count} · Bỏ trống {blank_count}</Text>
+        <Text accessibilityLiveRegion="polite" style={{ ...s.small, color: C.green }}>Kết quả đã lưu trong lịch sử luyện tập.</Text>
+        {wrong === 0 && <Text style={s.muted}>Bài này không có câu sai hoặc bỏ trống.</Text>}
+        <View style={s.actions}>
+          {wrong > 0 && <Action title={`Ôn ${wrong} câu${blank_count ? "" : " sai"}`} accessibilityLabel="Ôn lại câu sai"
+            icon="rotate-ccw" compact onPress={onReviewWrong} disabled={starting} />}
+          {quiz_id && <Action title={starting ? "Đang bắt đầu…" : "Làm lại cả bài"} accessibilityLabel="Luyện tập lại"
+            icon="refresh-cw" compact onPress={() => onAgain(quiz_id)} secondary={wrong > 0} disabled={starting} />}
+          <Action title="Về bộ câu hỏi" onPress={onBack} disabled={starting} tone="quiet" />
+        </View>
+      </ResultSummary>
+      <View style={s.between}>
+        <Label>{expanded ? "Bài làm đã nộp" : "Xem lại từng câu"}</Label>
+        <Action title={expanded ? "Thu gọn bài làm" : "Xem lại bài làm"} icon={expanded ? "chevron-up" : "chevron-down"}
+          onPress={() => setExpanded(!expanded)} compact disabled={starting} secondary />
       </View>
-      {correct_count === question_count && <Text style={{ color: C.muted }}>Bài này không có câu sai hoặc bỏ trống.</Text>}
-      {expanded && <View style={{ gap: 12 }}>
-        <Label>Bài làm đã nộp</Label>
-        {result.questions.map((question, index) => {
-          const selected = question.options.find(({ id }) => id === question.selected_option_id);
-          const correct = question.options.find(({ id }) => id === question.correct_option_id);
-          const status = question.selected_option_id === null ? "Bỏ trống" : question.is_correct ? "Đúng" : "Sai";
-          return (
-            <Card key={question.id} style={{ gap: 10 }}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
-                <Label>Câu {index + 1}</Label>
-                <Text style={{ color: status === "Sai" ? C.danger : C.indigo, fontWeight: "800" }}>{status}</Text>
+      {expanded && result.questions.map((question, index) => {
+        const selected = question.options.find(({ id }) => id === question.selected_option_id);
+        const correct = question.options.find(({ id }) => id === question.correct_option_id);
+        return (
+          <Card key={question.id} style={{ gap: 10 }}>
+            <View style={s.row}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={s.small}>Câu {index + 1}</Text>
+                <Text style={s.body}>{question.prompt}</Text>
               </View>
-              <Text style={{ color: C.ink, lineHeight: 22 }}>{question.prompt}</Text>
-              <View style={{ gap: 3 }}>
-                <Text style={{ color: C.muted, fontWeight: "700" }}>Câu trả lời đã chọn</Text>
-                <Text style={{ color: C.ink }}>{selected?.text ?? "Bỏ trống"}</Text>
-              </View>
-              <View style={{ gap: 3 }}>
-                <Text style={{ color: C.muted, fontWeight: "700" }}>Đáp án đúng</Text>
-                <Text style={{ color: C.ink }}>{correct?.text}</Text>
-              </View>
-              {!!question.explanation && <View style={{ gap: 3 }}>
-                <Text style={{ color: C.muted, fontWeight: "700" }}>Lời giải</Text>
-                <Text style={{ color: C.ink, lineHeight: 22 }}>{question.explanation}</Text>
-              </View>}
-            </Card>
-          );
-        })}
-      </View>}
-    </Card>
+              <ReviewStatus correct={question.is_correct} blank={question.selected_option_id === null} />
+            </View>
+            {!question.is_correct && <Text style={{ ...s.muted, color: C.danger }}>Bạn chọn · {selected?.text ?? "Bỏ trống"}</Text>}
+            <Text style={{ ...s.body, color: C.green }}>Đáp án · {correct?.text}</Text>
+            {!!question.explanation && <Text style={s.muted}>{question.explanation}</Text>}
+          </Card>
+        );
+      })}
+    </View>
   );
 }

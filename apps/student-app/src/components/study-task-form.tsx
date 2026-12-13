@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Text, View } from "react-native";
-import { C } from "../theme/tokens";
-import { CoursePicker } from "./course-picker";
-import { Action, Card, Field, Label } from "./ui";
+import { Pressable, View } from "react-native";
+import { C, R } from "../theme/tokens";
+import { CourseChoices } from "./course-picker";
+import { Action, Field, Icon, Sheet, Text } from "./ui";
 
 export type StudyTaskCourses =
   | { status: "loading" | "error" }
@@ -32,32 +32,66 @@ export function StudyTaskForm({ draft, courses, busy, disabled, error, onChange,
     : unassigned.title;
   const locked = busy || disabled;
 
+  if (pickingCourse && !locked) {
+    const closePicker = () => setPickingCourse(false);
+    return (
+      <Sheet title="Chọn môn học cho nhiệm vụ" onClose={closePicker}>
+        <CourseChoices
+          courses={courseOptions}
+          options={[unassigned]}
+          selectedId={draft.course_id ?? unassigned.id}
+          loading={courses.status === "loading"}
+          error={courses.status === "error" ? "Không thể tải danh sách môn học." : ""}
+          onRetry={onRetryCourses}
+          onSelect={(id) => {
+            onChange({ course_id: id === unassigned.id ? null : id });
+            closePicker();
+          }}
+        />
+        <Action title="Đóng danh sách môn học" onPress={closePicker} secondary />
+      </Sheet>
+    );
+  }
+
   return (
-    <Card tint={C.canvas} style={{ gap: 12 }}>
-      <Label>{draft.id ? "Sửa nhiệm vụ" : "Thêm nhiệm vụ học tập"}</Label>
-      <Field placeholder="Tên nhiệm vụ" value={draft.title} onChangeText={(title) => onChange({ title })} editable={!locked} />
-      <Action title={`Môn học: ${courseName}`} onPress={() => setPickingCourse(true)} secondary disabled={locked} />
-      <Text style={{ color: C.ink }}>Hạn chót (không bắt buộc)</Text>
-      <Field placeholder="DD/MM/YYYY" value={draft.deadlineText} onChangeText={(deadlineText) => onChange({ deadlineText })} editable={!locked} />
+    <Sheet title={draft.id ? "Sửa nhiệm vụ" : "Thêm nhiệm vụ học tập"} onClose={onCancel}>
+      <Field
+        label="Tên nhiệm vụ"
+        placeholder="Tên nhiệm vụ"
+        value={draft.title}
+        onChangeText={(title) => onChange({ title })}
+        editable={!locked}
+      />
+      <View style={{ gap: 6 }}>
+        <Text style={{ color: C.ink, fontWeight: "800", fontSize: 14 }}>Môn học</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Môn học: ${courseName}`}
+          disabled={locked}
+          onPress={() => setPickingCourse(true)}
+          style={({ pressed }) => ({
+            flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48,
+            borderWidth: 1, borderColor: C.border, borderRadius: R.input,
+            paddingHorizontal: 14, paddingVertical: 10, backgroundColor: pressed ? C.mist : C.white,
+            opacity: locked ? 0.6 : 1,
+          })}
+        >
+          <Text style={{ flex: 1, color: C.ink, fontSize: 16 }}>{courseName}</Text>
+          <Icon name="chevron-down" color={C.ink} size={18} />
+        </Pressable>
+      </View>
+      <Field
+        label="Hạn chót (không bắt buộc)"
+        placeholder="DD/MM/YYYY"
+        value={draft.deadlineText}
+        onChangeText={(deadlineText) => onChange({ deadlineText })}
+        editable={!locked}
+      />
       {!!error && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-        <Action title={busy ? "Đang lưu…" : "Lưu nhiệm vụ"} onPress={onSave} disabled={locked} />
+        <Action icon="check" title={busy ? "Đang lưu…" : "Lưu nhiệm vụ"} onPress={onSave} disabled={locked} />
         <Action title="Hủy" onPress={onCancel} secondary disabled={busy} />
       </View>
-      <CoursePicker
-        visible={pickingCourse && !locked}
-        title="Chọn môn học cho nhiệm vụ"
-        courses={courseOptions}
-        options={[unassigned]}
-        loading={courses.status === "loading"}
-        error={courses.status === "error" ? "Không thể tải danh sách môn học." : ""}
-        onRetry={onRetryCourses}
-        onSelect={(id) => {
-          onChange({ course_id: id === unassigned.id ? null : id });
-          setPickingCourse(false);
-        }}
-        onClose={() => setPickingCourse(false)}
-      />
-    </Card>
+    </Sheet>
   );
 }

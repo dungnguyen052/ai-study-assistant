@@ -1,9 +1,10 @@
-﻿import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, ScrollView, View, useWindowDimensions } from "react-native";
 import { Shell } from "../../src/components/shell";
-import { Action, Card, Heading, Label, Pill } from "../../src/components/ui";
-import { CourseForm } from "../../src/components/course-form";
+import { Action, Card, CourseArt, Illustration, Label, Pill, Sheet, Text, courseTint } from "../../src/components/ui";
+import { LibraryBack } from "../../src/components/course-picker";
+import { CourseFormFields } from "../../src/components/course-form";
 import { DocumentPanel } from "../../src/components/document-panel";
 import { NotePanel } from "../../src/components/note-panel";
 import { StudyTaskPanel } from "../../src/components/study-task-panel";
@@ -15,7 +16,16 @@ import { courseApi, courseErrorMessage, type CourseInput } from "../../src/lib/c
 import { loadWithTimeout } from "../../src/lib/load";
 
 export default function CourseSpace() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, art } = useLocalSearchParams<{ id: string; art?: string }>();
+  const artIndex = art === "1" || art === "2" ? Number(art) : 0;
+  const { width } = useWindowDimensions();
+  const compact = width < 660;
+  const wide = width >= 1160;
+  const scroll = useRef<ScrollView>(null);
+  const positions = useRef({ page: 0, group: 0, documents: 0, notes: 0 });
+  const [managing, setManaging] = useState(false);
+  const [documentCount, setDocumentCount] = useState<number>();
+  const [noteCount, setNoteCount] = useState<number>();
   const { demo, token } = useAuth();
   const router = useRouter();
   const [liveCourse, setLiveCourse] = useState<Course | null>(null);
@@ -28,6 +38,7 @@ export default function CourseSpace() {
   const [success, setSuccess] = useState("");
   const pendingLoad = useRef<AbortController | null>(null);
   const deletingRef = useRef(false);
+  const submitting = useRef(false);
   const mounted = useRef(true);
   const focused = useRef(false);
   const formOpen = useRef(false);
@@ -43,6 +54,9 @@ export default function CourseSpace() {
 
   useEffect(() => {
     setLiveCourse(null);
+    setManaging(false);
+    setDocumentCount(undefined);
+    setNoteCount(undefined);
     setEditing(false);
     setConfirmDelete(false);
     setLoadError("");
@@ -129,78 +143,125 @@ export default function CourseSpace() {
     ? sampleCourses.find((item) => item.id === id)
     : liveCourse;
 
+  function jumpTo(section: "documents" | "notes") {
+    const offsets = positions.current;
+    scroll.current?.scrollTo({ y: Math.max(0, offsets.page + offsets.group + offsets[section] - 12), animated: true });
+  }
+
+  const actions = !demo && (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 5 }}>
+      <Action title="Luyện tập" accessibilityLabel="Luyện tập môn này" icon="list-checks" compact={compact}
+        onPress={() => router.push({ pathname: "/practice", params: { course_id: id } })} disabled={loading || deleting} />
+      <Action title="Quản lý" accessibilityLabel="Quản lý môn học" icon="settings-2" compact={compact} secondary
+        onPress={() => { setManaging(true); setSuccess(""); }} disabled={loading || deleting} />
+    </View>
+  );
+
   return (
-    <Shell>
-      <Pressable accessibilityRole="button" onPress={() => router.navigate("/courses")} disabled={deleting} style={{ marginBottom: 18 }}>
-        <Text style={{ color: C.indigo, fontWeight: "800" }}>← Môn học của tôi</Text>
-      </Pressable>
-      <Heading sub="Một nơi để bắt đầu, lưu giữ và tiếp tục hành trình học.">
-        {course?.title ?? (loading ? "Đang tải môn học..." : "Chi tiết môn học")}
-      </Heading>
-      {demo && <Pill tint={C.softYellow}>Môn học minh họa · Đăng nhập để quản lý môn thật</Pill>}
-      {!demo && loading && (
-        <View style={{ gap: 8, marginBottom: 16 }}>
+    <Shell scrollRef={scroll}>
+      <View onLayout={(event) => { positions.current.page = event.nativeEvent.layout.y; }}
+        style={{ gap: compact ? 15 : 20 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+          <LibraryBack title="Môn học" onPress={() => router.navigate("/courses")} disabled={deleting} />
+          {course && <View style={{ flexDirection: "row", gap: compact ? 7 : 16 }}>
+            <Action title="Tài liệu" accessibilityLabel="Đến mục tài liệu" icon="file-text" compact tone="quiet" onPress={() => jumpTo("documents")} />
+            <Action title="Ghi chú" accessibilityLabel="Đến mục ghi chú" icon="notebook-pen" compact tone="quiet" onPress={() => jumpTo("notes")} />
+          </View>}
+        </View>
+        {demo && <Pill tint={C.softYellow}>Môn học minh họa · Đăng nhập để quản lý môn thật</Pill>}
+        {!demo && loading && <View style={{ gap: 8 }}>
           <ActivityIndicator color={C.indigo} />
           <Text style={{ color: C.muted }}>Đang tải thông tin môn học...</Text>
-        </View>
-      )}
-      {!demo && !!loadError && (
-        <Card style={{ gap: 12, marginBottom: 16 }}>
+        </View>}
+        {!demo && !!loadError && <Card style={{ gap: 12 }}>
           <Text accessibilityRole="alert" style={{ color: C.danger }}>{loadError}</Text>
           <Action title="Thử tải lại" onPress={refresh} secondary disabled={loading} />
-        </Card>
-      )}
-      {!course && !loading && !loadError && (
-        <Card style={{ marginTop: 16 }}>
-          <Text style={{ color: C.muted }}>Môn học không tồn tại hoặc bạn không có quyền truy cập.</Text>
-        </Card>
-      )}
-      {course && (
-        <>
-          <Card style={{ gap: 12, marginTop: 16, marginBottom: 16 }}>
-            <Label>Thông tin môn học</Label>
-            <Text style={{ color: C.ink }}>Lĩnh vực: {course.subject || "Cá nhân"}</Text>
-            <Text style={{ color: C.muted, lineHeight: 22 }}>
-              {"description" in course && course.description ? course.description : "Chưa có mô tả."}
-            </Text>
-            {!demo && !editing && !confirmDelete && (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-                <Action title="Luyện tập môn này" onPress={() => router.push({ pathname: "/practice", params: { course_id: id } })} disabled={loading} />
-                <Action title="Chỉnh sửa môn học" onPress={() => { setEditing(true); setSuccess(""); }} disabled={loading} />
-                <Action title="Xóa môn học" onPress={() => { setConfirmDelete(true); setDeleteError(""); setSuccess(""); }} secondary disabled={loading} />
+        </Card>}
+        {!course && !loading && !loadError && (
+          <Card><Text style={{ color: C.muted }}>Môn học không tồn tại hoặc bạn không có quyền truy cập.</Text></Card>
+        )}
+        {course && <>
+          <Card tint={courseTint(artIndex)} style={{ borderWidth: 0, padding: compact ? 16 : 0, gap: 8, overflow: "hidden" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flex: 1, gap: 6, padding: compact ? 0 : 25 }}>
+                <Text accessibilityRole="header" face="heading" style={{ fontSize: compact ? 25 : 33, fontWeight: "900" }}>
+                  {course.title}
+                </Text>
+                <Text style={{ color: C.ink, fontSize: compact ? 13 : 15 }}>
+                  {documentCount != null && noteCount != null && !demo
+                    ? documentCount + " tài liệu · " + noteCount + " ghi chú"
+                    : course.subject || "Cá nhân"}
+                </Text>
+                {!compact && actions}
               </View>
-            )}
-          </Card>
-          {!!success && <Text accessibilityLiveRegion="polite" style={{ color: C.indigo, marginBottom: 16 }}>{success}</Text>}
-          {editing && !demo && liveCourse && (
-            <CourseForm initialValue={liveCourse} onSave={save} onCancel={() => setEditing(false)} />
-          )}
-          {confirmDelete && !demo && (
-            <Card tint={C.softPeach} style={{ gap: 12, marginBottom: 16 }}>
-              <Label>Xác nhận xóa “{course.title}”?</Label>
-              <Text style={{ color: C.ink, lineHeight: 22 }}>
-                Môn học sẽ bị xóa vĩnh viễn. Tài liệu, ghi chú, nhiệm vụ và bộ câu hỏi được giữ lại và bỏ liên kết môn. Lịch sử luyện tập vẫn giữ thông tin lúc làm bài.
-              </Text>
-              {!!deleteError && <Text accessibilityRole="alert" style={{ color: C.danger }}>{deleteError}</Text>}
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-                <Action title={deleting ? "Đang xóa..." : "Xác nhận xóa môn học"} onPress={remove} disabled={deleting} />
-                <Action title="Hủy xóa" onPress={() => setConfirmDelete(false)} secondary disabled={deleting} />
+              <View style={{ width: compact ? "38%" : "37%", maxWidth: 390 }}>
+                <CourseArt index={artIndex} height={compact ? 96 : 176} />
               </View>
-            </Card>
-          )}
-          {!demo && (
-            <StudyTaskPanel key={`tasks:${id}`} courseId={id} disabled={deleting}
-              courses={{ status: "ready", data: [course] }} onRetryCourses={refresh} />
-          )}
-          <DocumentPanel key={id} courseId={id} disabled={deleting} />
-          <NotePanel key={`notes:${id}`} courseId={id} disabled={deleting} />
-          <Card tint={C.softPeach} style={{ minHeight: 155, marginTop: 19, marginBottom: 19, justifyContent: "space-between" }}>
-            <Pill tint={C.white}>KHU VƯỜN KIẾN THỨC</Pill>
-            <Text style={{ fontWeight: "900", color: C.ink, fontSize: 21 }}>“Đi từng bước nhỏ, rồi bạn sẽ đi rất xa.”</Text>
-            <Text style={{ fontSize: 24, alignSelf: "flex-end" }}>🌱 📖</Text>
+            </View>
+            {compact && actions}
           </Card>
-        </>
-      )}
+          {!!success && <Text accessibilityLiveRegion="polite" style={{ color: C.green }}>{success}</Text>}
+          {(managing || confirmDelete || editing) && !demo && liveCourse && (
+            <Sheet title={editing ? "Chỉnh sửa môn học" : confirmDelete ? "Xác nhận xóa môn học?" : "Quản lý môn học"}
+              onClose={() => {
+                if (deletingRef.current || submitting.current) return;
+                setEditing(false);
+                setManaging(false);
+                setConfirmDelete(false);
+              }}>
+              {editing ? (
+                <CourseFormFields initialValue={liveCourse} submitting={submitting} onSave={save} onCancel={() => setEditing(false)} />
+              ) : <>
+                <Text style={{ fontWeight: "800", fontSize: 17 }}>{course.title}</Text>
+                {confirmDelete ? <>
+                  <Text>Môn học sẽ bị xóa vĩnh viễn. Tài liệu, ghi chú, nhiệm vụ và bộ câu hỏi được giữ lại và bỏ liên kết môn. Lịch sử luyện tập vẫn giữ thông tin lúc làm bài.</Text>
+                  {!!deleteError && <Text accessibilityRole="alert" style={{ color: C.danger }}>{deleteError}</Text>}
+                  <Action title={deleting ? "Đang xóa..." : "Xác nhận xóa môn học"} icon="trash-2" tone="danger"
+                    onPress={remove} disabled={deleting} />
+                  <Action title="Hủy xóa" onPress={() => setConfirmDelete(false)} secondary disabled={deleting} />
+                </> : <>
+                  <Text>Lĩnh vực: {course.subject || "Cá nhân"}</Text>
+                  <Text style={{ color: C.muted }}>{liveCourse?.description || "Chưa có mô tả."}</Text>
+                  <Action title="Chỉnh sửa môn học" icon="pen-line" onPress={() => { setManaging(false); setEditing(true); }} disabled={loading} />
+                  <Action title="Xóa môn học" icon="trash-2" tone="danger"
+                    onPress={() => { setManaging(false); setConfirmDelete(true); setDeleteError(""); }} disabled={loading} />
+                </>}
+              </>}
+            </Sheet>
+          )}
+          <View onLayout={(event) => { positions.current.group = event.nativeEvent.layout.y; }}
+            style={{ flexDirection: wide ? "row" : "column", gap: compact ? 15 : 20, alignItems: "flex-start" }}>
+            <View style={{ gap: compact ? 15 : 20, ...(wide ? { flex: 1 } : { width: "100%" }) }}>
+              <View onLayout={(event) => { positions.current.documents = event.nativeEvent.layout.y; }}>
+                <Card>
+                  <DocumentPanel key={id} embedded courseId={id} courseTitle={course.title} disabled={deleting}
+                    onCountChange={setDocumentCount} />
+                </Card>
+              </View>
+              <View onLayout={(event) => { positions.current.notes = event.nativeEvent.layout.y; }}>
+                <Card>
+                  <NotePanel key={"notes:" + id} embedded courseId={id} disabled={deleting} onCountChange={setNoteCount} />
+                </Card>
+              </View>
+            </View>
+            {!demo && <View style={{ gap: compact ? 15 : 20, width: wide ? "35%" : "100%" }}>
+              <StudyTaskPanel key={"tasks:" + id} courseId={id} disabled={deleting}
+                courses={{ status: "ready", data: [course] }} onRetryCourses={refresh} />
+              <Card tint={C.lavender} style={{ gap: 10, overflow: "hidden", borderWidth: 0, minHeight: 159 }}>
+                <View pointerEvents="none" style={{ position: "absolute", bottom: 6, right: 3 }}>
+                  <Illustration name="hello" width={width < 375 ? 108 : 145} height={width < 375 ? 87 : 116} />
+                </View>
+                <View style={{ alignItems: "flex-start", gap: 8, paddingRight: width < 375 ? 85 : 114 }}>
+                  <Label>Cần gợi ý?</Label>
+                  <Text style={{ fontSize: 14 }}>Ôn bài cùng Gia sư AI.</Text>
+                  <Action title="Hỏi gia sư" icon="sparkles" compact disabled={deleting}
+                    onPress={() => router.push({ pathname: "/tutor", params: { course_id: id } })} />
+                </View>
+              </Card>
+            </View>}
+          </View>
+        </>}
+      </View>
     </Shell>
   );
 }

@@ -1,9 +1,11 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, View, Text, Pressable, useWindowDimensions } from "react-native";
+import { ActivityIndicator, View, StyleSheet, Pressable, useWindowDimensions } from "react-native";
 import { Shell } from "../src/components/shell";
 import { StudyTaskPanel } from "../src/components/study-task-panel";
-import { Action, Card, Label, Pill } from "../src/components/ui";
+import { Action, Card, Label, Icon, Illustration, CourseArt, Text } from "../src/components/ui";
+import { ScoreRing } from "../src/components/practice-ui";
+import { practiceApi, type PracticeSummary } from "../src/lib/practice";
 import { C } from "../src/theme/tokens";
 import { sampleCourses } from "../src/data/demo";
 import { useAuth } from "../src/lib/auth";
@@ -60,13 +62,12 @@ export default function Home() {
     ? sampleCourses
     : courses.status === "ready" ? courses.data.map((c) => ({
         ...c,
-        icon: c.title.slice(0, 1).toUpperCase(),
-        color: C.lavender,
         detail: c.subject,
       })) : [];
 
   function openCourse(id: string) {
-    router.push({ pathname: "/course/[id]", params: { id } });
+    const index = shownCourses.findIndex(course => course.id === id);
+    router.push({ pathname: "/course/[id]", params: { id, art: String(Math.max(0, index) % 3) } });
   }
 
   function resume(item: LastOpened) {
@@ -75,186 +76,174 @@ export default function Home() {
       params: { open_id: item.content_id },
     });
   }
-  return (
-    <Shell>
-      <View
-        style={{
-          flexDirection: width > 970 ? "row" : "column",
-          alignItems: "stretch",
-          gap: 18,
-          marginBottom: 22,
-        }}
-      >
-        <View style={{ flex: 1, paddingTop: 16 }}>
-          <Text style={{ fontSize: 14, color: C.muted, marginBottom: 11 }}>
-            Học một chút, giỏi hơn mỗi ngày ✦
-          </Text>
-          <Text
-            style={{
-              fontSize: width < 500 ? 31 : 43,
-              color: C.ink,
-              fontWeight: "900",
-              letterSpacing: -1.5,
-              lineHeight: width < 500 ? 41 : 52,
-            }}
-          >
-            Chào {user?.full_name.split(" ").pop() ?? "bạn"} hôm nay học gì nhỉ?
-          </Text>
-          <Text
-            style={{
-              marginTop: 13,
-              color: C.muted,
-              fontSize: 14,
-              lineHeight: 23,
-            }}
-          >
-            Một nơi nhỏ xinh để tài liệu, ghi chú và ý tưởng luôn ở bên bạn.
-          </Text>
-        </View>
-        <Card
-          tint={C.softPeach}
-          style={{
-            flex: width > 970 ? 0.55 : undefined,
-            minHeight: 160,
-            justifyContent: "space-between",
-            overflow: "hidden",
-          }}
-        >
-          <Text style={{ color: C.indigo, fontSize: 13, fontWeight: "800" }}>
-            LỜI NHẮN HÔM NAY ♡
-          </Text>
-          <Text
-            style={{
-              fontSize: 24,
-              lineHeight: 34,
-              color: C.ink,
-              fontWeight: "800",
-              maxWidth: 280,
-            }}
-          >
-            “Cứ tiến lên, theo nhịp của riêng mình.”
-          </Text>
-          <Text style={{ alignSelf: "flex-end", fontSize: 43 }}>☀️ 🌱</Text>
-        </Card>
-      </View>
-      <Card tint={C.softMint} style={{ gap: 12, marginBottom: 24 }}>
-        <Label>Tiếp tục học</Label>
-        {!demo && lastOpened.status === "loading" && (
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            <ActivityIndicator color={C.indigo} />
-            <Text style={{ color: C.muted }}>Đang tải học liệu gần nhất…</Text>
-          </View>
-        )}
-        {!demo && lastOpened.status === "error" && (
-          <>
-            <Text accessibilityRole="alert" style={{ color: C.danger }}>Không thể tải học liệu gần nhất.</Text>
-            <Action title="Thử tải lại học liệu" onPress={refreshLearning} secondary />
-          </>
-        )}
-        {(demo || (lastOpened.status === "ready" && !item)) && (
-          <Text style={{ color: C.muted, lineHeight: 22 }}>
-            Chọn một môn học để bắt đầu. Học liệu bạn mở gần nhất sẽ hiện ở đây.
-          </Text>
-        )}
-        {!demo && item && (
-          <>
-            <Text style={{ color: C.muted }}>{item.kind === "document" ? "Tài liệu" : "Ghi chú"}</Text>
-            <Text style={{ color: C.ink, fontSize: 19, fontWeight: "800" }}>{item.title}</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-              <Action title="Mở lại" onPress={() => resume(item)} />
-              {linkedCourseId && item.course_title && (
-                <Action title={item.course_title} onPress={() => openCourse(linkedCourseId)} secondary />
-              )}
-            </View>
-          </>
-        )}
-      </Card>
-      <StudyTaskPanel courses={courses} onRetryCourses={refreshCourses} />
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 14,
-        }}
-      >
-        <Label>{demo ? "Môn học minh họa" : "Môn học mới thêm"}</Label>
-        <Pressable accessibilityRole="button" onPress={() => router.navigate("/courses")}>
-          <Text style={{ color: C.indigo, fontWeight: "700" }}>
-            Xem tất cả →
-          </Text>
+  const columns = width >= 1050;
+  const mobile = width <= 620;
+  const large = width >= 1220;
+  const artWidth = mobile ? Math.min(130, Math.round(width * 0.32)) : columns ? (large ? 255 : 165) : 232;
+  const list = shownCourses.slice(0, width > 780 ? 4 : 2);
+  const tileWidth = mobile ? "100%" : (list.length === 3 && (large || !columns) ? "31.6%" : "48%");
+  const rowCover = list.length === 1 && !mobile;
+  const catalog = (
+    <View style={{ gap: 6 }}>
+      <View style={[styles.row, { justifyContent: "space-between" }]}>
+        <Label>{demo ? "Môn học minh họa" : "Môn học của bạn"}</Label>
+        <Pressable accessibilityRole="button" accessibilityLabel="Xem tất cả" onPress={() => router.navigate("/courses")}
+          style={[styles.row, { minHeight: 44, gap: 6 }]}>
+          <Text style={styles.link}>Xem tất cả</Text>
+          <Icon name="arrow-right" color={C.indigo} size={16} />
         </Pressable>
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-        {shownCourses.slice(0, width > 780 ? 4 : 2).map((course) => (
-          <Pressable
-            key={course.id}
-            accessibilityRole="button"
+        {list.map((course, index) => (
+          <Pressable key={course.id} accessibilityRole="button" accessibilityLabel={"Mở môn học " + course.title}
             onPress={() => openCourse(course.id)}
-            style={{
-              flexGrow: 1,
-              width: width > 1050 ? "22%" : width > 600 ? "45%" : "46%",
-              backgroundColor: C.white,
-              borderRadius: 19,
-              padding: 15,
-              borderWidth: 1,
-              borderColor: C.stroke,
-              gap: 10,
-            }}
-          >
-            <View
-              style={{
-                backgroundColor: course.color,
-                height: 66,
-                borderRadius: 13,
-                justifyContent: "center",
-                paddingHorizontal: 17,
-              }}
-            >
-              <Text
-                style={{ fontSize: 30, color: C.indigo, fontWeight: "900" }}
-              >
-                {course.icon}
-              </Text>
+            style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [styles.tile,
+              { width: tileWidth, flexGrow: 1, flexDirection: mobile || rowCover ? "row" : "column", padding: mobile ? 10 : 0,
+                borderColor: pressed || hovered ? C.indigo : C.stroke }]}>
+            <View style={mobile ? { width: 94, alignSelf: "center", overflow: "hidden", borderRadius: 14 } : rowCover ? { width: "36%" } : undefined}>
+              <CourseArt index={index} height={mobile ? 88 : rowCover ? 142 : 125} />
             </View>
-            <Text style={{ fontSize: 15, color: C.ink, fontWeight: "800" }}>
-              {course.title}
-            </Text>
-            <Text style={{ fontSize: 11, color: C.muted }}>
-              {course.detail}
-            </Text>
+            <View style={{ flex: 1, padding: mobile ? 8 : 16, gap: 6 }}>
+              <Text style={{ fontSize: 20, fontWeight: "800" }} numberOfLines={2}>{course.title}</Text>
+              <Text style={{ fontSize: 13, color: C.muted, marginBottom: 5 }} numberOfLines={2}>{course.detail}</Text>
+              <View style={[styles.row, { marginTop: "auto" }]}>
+                <Text style={styles.link}>Mở môn</Text><Icon name="arrow-right" color={C.indigo} size={16} />
+              </View>
+            </View>
           </Pressable>
         ))}
       </View>
-      {!demo && courses.status === "loading" && (
-        <View style={{ flexDirection: "row", gap: 10 }}>
-          <ActivityIndicator color={C.indigo} />
-          <Text style={{ color: C.muted }}>Đang tải môn học…</Text>
+      {list.length === 1 && !demo && (
+        <View style={[styles.row, { flexWrap: "wrap", gap: 7, marginTop: 4 }]}>
+          <Action title="Mở tài liệu" compact icon="folder-open" secondary onPress={() => router.push({ pathname: "/documents", params: { course_id: list[0].id } })} />
+          <Action title="Viết ghi chú" compact icon="notebook-pen" secondary onPress={() => router.push({ pathname: "/notes", params: { course_id: list[0].id, compose: "1" } })} />
+          {!mobile && <Action title="Luyện tập môn này" compact icon="list-checks" secondary onPress={() => router.push({ pathname: "/practice", params: { course_id: list[0].id } })} />}
         </View>
       )}
+      {!demo && courses.status === "loading" && <ActivityIndicator accessibilityLabel="Đang tải môn học" color={C.indigo} />}
       {!demo && courses.status === "error" && (
         <Card style={{ gap: 12 }}>
           <Text accessibilityRole="alert" style={{ color: C.danger }}>Không thể tải danh sách môn học.</Text>
           <Action title="Thử tải lại môn học" onPress={refreshCourses} secondary />
         </Card>
       )}
-      {!demo && courses.status === "ready" && !shownCourses.length && (
-        <Card style={{ marginTop: 18 }}>
-          <Text style={{ color: C.muted }}>
-            Bạn chưa có môn học. Vào Môn học để tạo nhé!
-          </Text>
+      {!demo && courses.status === "ready" && !list.length && (
+        <Card style={{ gap: 12 }}>
+          <Text style={{ color: C.muted }}>Bạn chưa có môn học. Vào Môn học để tạo nhé!</Text>
+          <Action title="Đến Môn học" secondary icon="book-open" onPress={() => router.navigate("/courses")} />
         </Card>
       )}
-      {demo && (
-        <View style={{ marginTop: 24, gap: 7 }}>
-          <Pill tint={C.softYellow}>Dữ liệu màn hình là mẫu thiết kế</Pill>
-          <Pressable accessibilityRole="button" onPress={() => router.push("/sign-in")}>
-            <Text style={{ color: C.indigo, fontWeight: "800", marginTop: 6 }}>
-              Tạo tài khoản để lưu dữ liệu thật →
-            </Text>
-          </Pressable>
+    </View>
+  );
+
+  const buttons = item && !demo ? (
+    <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
+      <Action title="Mở lại" icon={item.kind === "document" ? "book-open" : "notebook-pen"} compact={!large} onPress={() => resume(item)} />
+      {item.kind === "document" && <Action title="Hỏi về tệp này" icon="sparkles" secondary compact={!large}
+        onPress={() => router.push({ pathname: "/tutor", params: { document_id: item.content_id } })} />}
+    </View>
+  ) : demo || lastOpened.status === "ready" ? (
+    <Action title="Khám phá môn học" icon="book-open" onPress={() => router.navigate("/courses")} />
+  ) : null;
+  return (
+    <Shell>
+      <View style={[styles.row, { marginBottom: columns ? 15 : 12 }]}>
+        <Text accessibilityRole="header" style={{ fontSize: mobile ? 27 : large ? 38 : 32, fontWeight: "800", flexShrink: 1, letterSpacing: -0.6 }}>
+          Chào {user?.full_name.trim().split(/\s+/).pop() || "bạn"}, học tiếp nhé!
+        </Text>
+        <Icon name="sun" size={mobile ? 26 : 33} color="#D98122" />
+      </View>
+      <View style={{ flexDirection: columns ? "row" : "column", gap: columns ? 18 : 12 }}>
+        <View style={[{ gap: 14, minWidth: 0 }, columns && { flex: 1.8 }]}>
+          <View style={[styles.hero, { minHeight: mobile ? 172 : 205, padding: mobile ? 14 : large ? 21 : 16 }]}>
+            <View style={styles.row}>
+              <View style={{ flex: 1, gap: 8, alignItems: "flex-start" }}>
+                <View style={[styles.row, { gap: 6 }]}>
+                  <Icon name="book-open" size={16} color={C.green} />
+                  <Text style={{ color: C.green, fontSize: 12, fontWeight: "800", letterSpacing: 0.6 }}>TIẾP TỤC HỌC</Text>
+                </View>
+                {!demo && lastOpened.status === "loading" && <ActivityIndicator accessibilityLabel="Đang tải học liệu gần nhất" color={C.green} />}
+                {!demo && lastOpened.status === "error" && <>
+                  <Text accessibilityRole="alert" style={{ color: C.danger }}>Không thể tải học liệu gần nhất.</Text>
+                  <Action title="Thử tải lại học liệu" onPress={refreshLearning} secondary />
+                </>}
+                {(demo || lastOpened.status === "ready") && <>
+                  <Text numberOfLines={3} style={{ fontSize: mobile ? 21 : large ? 31 : 25, fontWeight: "800" }}>
+                    {item?.title ?? "Bắt đầu từ một môn học"}
+                  </Text>
+                  {item && linkedCourseId && item.course_title ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel={item.course_title} onPress={() => openCourse(linkedCourseId)}
+                      style={{ minHeight: 37, justifyContent: "center" }}>
+                      <Text numberOfLines={2} style={{ fontSize: mobile ? 13 : 14, color: C.deep, fontWeight: "700" }}>
+                        {item.course_title}  ›
+                      </Text>
+                    </Pressable>
+                  ) : <Text style={{ fontSize: 14, color: "#3E605D" }}>
+                    {item ? (item.kind === "document" ? "Tài liệu" : "Ghi chú") : "Học liệu bạn mở gần nhất sẽ hiện ở đây."}
+                  </Text>}
+                </>}
+                {large && buttons}
+              </View>
+              <Illustration name="study" width={artWidth} height={Math.round(artWidth * 0.675)} />
+            </View>
+            {!large && buttons}
+          </View>
+          {columns && catalog}
         </View>
-      )}
+        <View style={[{ gap: 14, minWidth: 0 }, columns && { flex: 1, minWidth: 318 }]}>
+          <StudyTaskPanel courses={courses} onRetryCourses={refreshCourses} />
+          {!columns && catalog}
+          {demo ? (
+            <Card tint={C.softYellow} style={{ gap: 14 }}>
+              <Label>Bản xem trước</Label>
+              <Text>Đăng nhập để lưu tài liệu, theo dõi việc cần làm và xem tiến độ học tập.</Text>
+              <Action title="Tạo tài khoản để lưu dữ liệu thật" secondary onPress={() => router.push("/sign-in")} />
+            </Card>
+          ) : token && <LastAttempt token={token} />}
+        </View>
+      </View>
     </Shell>
   );
 }
+
+function LastAttempt({ token }: { token: string }) {
+  const router = useRouter();
+  const [latest, setLatest] = useState<LoadState<PracticeSummary | null>>({ status: "loading" });
+  useFocusEffect(useCallback(() => {
+    const controller = new AbortController();
+    loadWithTimeout(signal => practiceApi.listAttempts(token, { limit: 1 }, signal), controller.signal)
+      .then(({ items }) => { if (!controller.signal.aborted) setLatest({ status: "ready", data: items[0] ?? null }); })
+      .catch(() => { if (!controller.signal.aborted) setLatest({ status: "error" }); });
+    return () => controller.abort();
+  }, [token]));
+  const attempt = latest.status === "ready" ? latest.data : null;
+  return <Card style={{ gap: 14 }}>
+    <View style={[styles.row, { justifyContent: "space-between" }]}>
+      <Label>Lượt gần nhất</Label>
+      <Pressable accessibilityRole="button" accessibilityLabel="Xem tiến độ" onPress={() => router.navigate("/progress")} style={[styles.row, { minHeight: 44 }]}>
+        <Text style={styles.link}>Tiến độ</Text><Icon name="arrow-right" color={C.indigo} size={16} />
+      </Pressable>
+    </View>
+    {latest.status === "loading" ? <ActivityIndicator color={C.indigo} /> : attempt ? <>
+      <View style={styles.row}>
+        <ScoreRing value={attempt.score} size={80} />
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: C.muted, fontSize: 13 }}>{attempt.source_attempt_id ? "Ôn câu sai" : "Bài gốc"}</Text>
+          <Text style={{ fontSize: 19, fontWeight: "800" }}>{attempt.quiz_title}</Text>
+          <Text style={{ color: C.muted, fontSize: 13 }}>Đúng {attempt.correct_count}/{attempt.question_count} câu</Text>
+        </View>
+      </View>
+      <Action title="Xem lại bài làm" icon="history" secondary onPress={() => router.push({ pathname: "/practice", params: { attempt_id: attempt.id } })} />
+    </> : <>
+      <Text style={{ color: C.muted }}>{latest.status === "error" ? "Chưa thể tải lượt làm gần nhất." : "Kết quả sẽ hiện ở đây sau khi bạn nộp bài."}</Text>
+      <Action title="Đến Luyện tập" secondary icon="list-checks" onPress={() => router.navigate("/practice")} />
+    </>}
+  </Card>;
+}
+
+const styles = StyleSheet.create({
+  row: { flexDirection: "row", gap: 10, alignItems: "center" },
+  tile: { overflow: "hidden", borderRadius: 21, backgroundColor: C.white, borderWidth: 1 },
+  hero: { backgroundColor: C.softMint, borderRadius: 23, justifyContent: "center", gap: 15 },
+  link: { color: C.indigo, fontSize: 14, fontWeight: "800" },
+});

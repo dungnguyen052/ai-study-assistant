@@ -1,11 +1,11 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, View } from "react-native";
 import { PracticeAttempt, type PracticeNavigationGuard } from "../src/components/practice-attempt";
 import { PracticeBank } from "../src/components/practice-bank";
 import { PracticeHistory, PracticeResultCard } from "../src/components/practice-history";
 import { Shell } from "../src/components/shell";
-import { Action, Card, Heading } from "../src/components/ui";
+import { Action, Card, Heading, Text } from "../src/components/ui";
 import { useAuth } from "../src/lib/auth";
 import { loadWithTimeout } from "../src/lib/load";
 import { practiceApi, practiceErrorMessage, type PracticeResult, type StartedAttempt } from "../src/lib/practice";
@@ -26,14 +26,15 @@ type WorkspaceProps = {
   token: string;
   courseId?: string;
   attemptId?: string;
+  showHistory: boolean;
   onOpenBank: () => void;
   onOpenProgress: () => void;
   onOpenLinkedResult: (id: string) => void;
   setLeaveGuard: (guard: PracticeNavigationGuard | null) => void;
 };
 
-function PracticeWorkspace({ token, courseId, attemptId, onOpenBank, onOpenProgress, onOpenLinkedResult, setLeaveGuard }: WorkspaceProps) {
-  const [view, setView] = useState<PracticeView>({ kind: attemptId ? "linkedResult" : "bank" });
+function PracticeWorkspace({ token, courseId, attemptId, showHistory, onOpenBank, onOpenProgress, onOpenLinkedResult, setLeaveGuard }: WorkspaceProps) {
+  const [view, setView] = useState<PracticeView>({ kind: attemptId ? "linkedResult" : showHistory ? "history" : "bank" });
   const [pending, setPending] = useState<PendingView | null>(null);
   const [error, setError] = useState("");
   const operation = useRef<AbortController | null>(null);
@@ -106,12 +107,9 @@ function PracticeWorkspace({ token, courseId, attemptId, onOpenBank, onOpenProgr
         <ActivityIndicator color={C.indigo} />
         <Text accessibilityLiveRegion="polite" style={{ color: C.muted }}>Đang bắt đầu lượt làm…</Text>
       </View>}
-      {view.kind === "bank" && <>
-        <View style={{ alignSelf: "flex-start" }}>
-          <Action title="Lịch sử luyện tập" onPress={goToHistory} disabled={pending !== null} secondary />
-        </View>
-        <PracticeBank courseId={courseId} onStart={(quiz) => start(quiz.id)} startingQuizId={pending?.kind === "start" ? pending.id : undefined} />
-      </>}
+      {view.kind === "bank" && <PracticeBank courseId={courseId} onHistory={goToHistory} onOpenProgress={onOpenProgress}
+        onOpenResult={(id) => openResult(id, "history")} pending={pending !== null}
+        onStart={(quiz) => start(quiz.id)} startingQuizId={pending?.kind === "start" ? pending.id : undefined} />}
       {view.kind === "linkedResult" && attemptId && (
         <Card style={{ maxWidth: 720, gap: 12 }}>
           {error ? <Action title="Thử tải lại bài làm" onPress={() => openResult(attemptId, "progress")} secondary /> : (
@@ -148,7 +146,7 @@ function PracticeWorkspace({ token, courseId, attemptId, onOpenBank, onOpenProgr
 
 export default function Practice() {
   const router = useRouter();
-  const { course_id, attempt_id } = useLocalSearchParams<{ course_id?: string | string[]; attempt_id?: string | string[] }>();
+  const { course_id, attempt_id, history } = useLocalSearchParams<{ course_id?: string | string[]; attempt_id?: string | string[]; history?: string }>();
   const courseId = Array.isArray(course_id) ? course_id[0] : course_id;
   const attemptId = Array.isArray(attempt_id) ? attempt_id[0] : attempt_id;
   const { token, demo } = useAuth();
@@ -162,14 +160,14 @@ export default function Practice() {
 
   return (
     <Shell interceptNavigation={interceptNavigation}>
-      <Heading sub="Tạo bộ câu hỏi theo môn và ôn lại theo nhịp của bạn.">Luyện tập ◈</Heading>
       {demo || !token ? (
         <Card style={{ gap: 12, maxWidth: 720 }}>
+          <Heading>Luyện tập</Heading>
           <Text style={{ color: C.muted }}>Đăng nhập để tạo bộ câu hỏi và lưu kết quả luyện tập.</Text>
           <Action title="Đăng nhập / tạo tài khoản" onPress={() => router.push("/sign-in")} />
         </Card>
       ) : (
-        <PracticeWorkspace key={JSON.stringify([token, courseId, attemptId])} token={token} courseId={courseId} attemptId={attemptId}
+        <PracticeWorkspace key={JSON.stringify([token, courseId, attemptId, history])} showHistory={history === "1"} token={token} courseId={courseId} attemptId={attemptId}
           onOpenBank={() => router.replace("/practice")} onOpenProgress={() => router.navigate("/progress")}
           onOpenLinkedResult={(id) => router.replace({ pathname: "/practice", params: { attempt_id: id } })}
           setLeaveGuard={setLeaveGuard} />

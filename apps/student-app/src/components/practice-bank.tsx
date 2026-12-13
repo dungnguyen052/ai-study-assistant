@@ -1,19 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useFocusEffect } from "expo-router";
-import { ActivityIndicator, Text, View } from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
+import { ActivityIndicator, View, useWindowDimensions } from "react-native";
 import { useAuth } from "../lib/auth";
 import { courseApi } from "../lib/courses";
 import { loadWithTimeout } from "../lib/load";
-import { practiceApi, practiceErrorMessage, type QuizSet } from "../lib/practice";
+import { practiceApi, practiceErrorMessage, type QuizSet, type PracticeSummary } from "../lib/practice";
 import { C } from "../theme/tokens";
-import { CoursePicker } from "./course-picker";
+import { CourseChoices, CoursePicker } from "./course-picker";
 import { PracticeQuizEditor } from "./practice-quiz-editor";
-import { Action, Card, Field, Label } from "./ui";
+import { PracticeColumns, ScoreRing, StudyBanner, practiceStyles as s } from "./practice-ui";
+import { Action, Card, Field, Heading, Icon, Label, Pill, Sheet, Text } from "./ui";
 
 type Props = {
   courseId?: string;
   onStart: (quiz: QuizSet) => void;
   startingQuizId?: string | null;
+  onHistory: () => void;
+  onOpenProgress: () => void;
+  onOpenResult: (id: string) => void;
+  pending: boolean;
 };
 
 type QuizList = {
@@ -31,7 +36,49 @@ type Draft = { title: string; courseId?: string };
 const pageSize = 12;
 const allCourses = { id: "all", title: "Tất cả bộ câu hỏi" };
 
-export function PracticeBank({ courseId, onStart, startingQuizId }: Props) {
+function LastPractice({ onHistory, onOpenProgress, onOpenResult, pending }: Props) {
+  const { token, demo } = useAuth();
+  const [latest, setLatest] = useState<PracticeSummary | null>();
+  const [failed, setFailed] = useState(false);
+  useFocusEffect(useCallback(() => {
+    if (demo || !token) return;
+    const controller = new AbortController();
+    setFailed(false);
+    void loadWithTimeout((signal) => practiceApi.listAttempts(token, { limit: 1 }, signal), controller.signal)
+      .then(({ items }) => { if (!controller.signal.aborted) setLatest(items[0] ?? null); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [token, demo]));
+  return (
+    <Card style={{ gap: 12 }}>
+      <View style={s.between}>
+        <Label>Lượt gần nhất</Label>
+        <Action title="Tiến độ" accessibilityLabel="Xem tiến độ" tone="quiet" icon="arrow-right" onPress={onOpenProgress} disabled={pending} compact />
+      </View>
+      {failed ? <Text style={s.muted}>Chưa tải được lượt gần nhất.</Text>
+        : latest === undefined ? <ActivityIndicator color={C.indigo} />
+        : latest === null ? <Text style={s.muted}>Lượt làm gần nhất sẽ xuất hiện ở đây sau khi bạn nộp bài.</Text>
+        : <>
+          <View style={s.row}>
+            <ScoreRing value={latest.score} size={84} />
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={s.small}>{latest.source_attempt_id ? "Ôn câu sai" : "Bài gốc"}</Text>
+              <Text style={s.body}>{latest.quiz_title}</Text>
+              <Text style={s.small}>Đúng {latest.correct_count}/{latest.question_count} câu</Text>
+            </View>
+          </View>
+          <Action title="Xem lại bài làm" icon="history" onPress={() => onOpenResult(latest.id)} disabled={pending} secondary />
+        </>}
+      <Action title="Lịch sử luyện tập" tone="quiet" onPress={onHistory} disabled={pending} compact />
+    </Card>
+  );
+}
+
+export function PracticeBank(props: Props) {
+  const { courseId, onStart, startingQuizId, pending } = props;
+  const { width } = useWindowDimensions();
+  const compact = width < 640;
+  const router = useRouter();
   const { token, demo } = useAuth();
   const [filter, setFilter] = useState(courseId);
   const [catalog, setCatalog] = useState<ListState>({ status: "loading" });
@@ -98,7 +145,7 @@ export function PracticeBank({ courseId, onStart, startingQuizId }: Props) {
     return () => pendingCourses.current?.abort();
   }, [loadCourses]));
 
-  const locked = saving || Boolean(startingQuizId);
+  const locked = saving || pending;
   const courseOptions = courses.status === "ready" ? courses.items : [];
   const courseName = (id?: string) => courseOptions.find((course) => course.id === id)?.title;
 
@@ -180,68 +227,99 @@ export function PracticeBank({ courseId, onStart, startingQuizId }: Props) {
     />;
   }
 
+  function cancelDraft() {
+    if (!pendingSave.current) setDraft(null);
+  }
+
   return (
-    <View style={{ gap: 14 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-        <Label>Ngân hàng câu hỏi</Label>
-        {!draft && <Action title="Tạo bộ câu hỏi" onPress={() => { setDraft({ title: "", courseId: filter }); setCreateError(""); }} disabled={locked} />}
+    <View>
+      <View style={{ flexDirection: "row", gap: 10 }}>
+        <View style={{ flex: 1 }}><Heading sub="Chọn một bộ để bắt đầu.">Luyện tập</Heading></View>
+        <View style={{ paddingTop: compact ? 0 : 8 }}>
+          <Action title="Tạo bộ" accessibilityLabel="Tạo bộ câu hỏi" icon="plus" compact={compact}
+            onPress={() => { setDraft({ title: "", courseId: filter }); setCreateError(""); }} disabled={locked} />
+        </View>
       </View>
-      <Action title={`Môn học: ${filter ? courseName(filter) ?? "Môn đã chọn" : "Tất cả"}`} onPress={() => setPicker("filter")} secondary disabled={locked || draft !== null} />
+      <PracticeColumns aside={<>
+        <StudyBanner title="Ôn cùng Mây" description="Tạo bài từ ghi chú hoặc tài liệu.">
+          <Action title="Tạo với AI" icon="sparkles" compact disabled={locked}
+            onPress={() => router.push({ pathname: "/tutor", params: { mode: "practice" } })} />
+        </StudyBanner>
+        <LastPractice {...props} />
+      </>}>
+        <Card style={{ gap: 16 }}>
+          <View style={s.between}>
+            <Label>Bộ câu hỏi</Label>
+            <Action title={filter ? courseName(filter) ?? "Môn đã chọn" : "Tất cả môn"} icon="list-filter"
+              accessibilityLabel={`Môn học: ${filter ? courseName(filter) ?? "Môn đã chọn" : "Tất cả"}`}
+              onPress={() => setPicker("filter")} secondary compact disabled={locked || draft !== null} />
+          </View>
+          {catalog.status === "loading" && <View style={s.row}><ActivityIndicator color={C.indigo} /><Text style={s.muted}>Đang tải bộ câu hỏi…</Text></View>}
+          {catalog.status === "error" && <>
+            <Text accessibilityRole="alert" style={{ color: C.danger }}>{catalog.message}</Text>
+            <Action title="Thử tải lại bộ câu hỏi" onPress={() => load()} secondary />
+          </>}
+          {catalog.status === "ready" && catalog.items.length === 0 && (
+            <View style={{ ...s.panel, backgroundColor: C.paper }}>
+              <Text style={s.muted}>{filter ? "Môn học này chưa có bộ câu hỏi." : "Bạn chưa có bộ câu hỏi nào."}</Text>
+              <Text style={s.small}>Tạo bộ mới rồi thêm câu hỏi để bắt đầu luyện tập.</Text>
+            </View>
+          )}
+          {catalog.status === "ready" && catalog.items.map((quiz) => (
+            <View key={quiz.id} style={{ ...s.inset, padding: compact ? 14 : 18 }}>
+              <View style={s.row}>
+                <View style={{ width: compact ? 40 : 44, height: compact ? 40 : 44, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: C.lavender }}>
+                  <Icon name="layers" color={C.deep} size={22} />
+                </View>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={s.small}>{quiz.course_title ?? "Chưa thuộc môn học"}</Text>
+                  <Text face="heading" style={{ fontWeight: "700", fontSize: 20 }}>{quiz.title}</Text>
+                </View>
+                <Pill tint={C.canvas}>{quiz.question_count} câu</Pill>
+              </View>
+              <View style={s.actions}>
+                <Action title={startingQuizId === quiz.id ? "Đang mở…" : "Bắt đầu"} accessibilityLabel={startingQuizId === quiz.id ? "Đang mở lượt luyện tập…" : "Bắt đầu luyện tập"}
+                  icon="play" compact onPress={() => onStart(quiz)} disabled={locked || draft !== null || quiz.question_count === 0} />
+                <Action title="Quản lý bộ" icon="chevron-right" accessibilityLabel="Quản lý bộ câu hỏi"
+                  onPress={() => setSelected(quiz)} tone="quiet" compact disabled={locked || draft !== null} />
+              </View>
+            </View>
+          ))}
+          {catalog.status === "ready" && !!catalog.moreError && <Text accessibilityRole="alert" style={{ color: C.danger }}>{catalog.moreError}</Text>}
+          {catalog.status === "ready" && catalog.hasMore && (
+            <Action title={catalog.loadingMore ? "Đang tải thêm…" : catalog.moreError ? "Thử tải thêm" : "Xem thêm bộ câu hỏi"} onPress={() => load(catalog)} secondary disabled={locked || catalog.loadingMore} />
+          )}
+        </Card>
+      </PracticeColumns>
       {draft && (
-        <Card tint={C.canvas} style={{ gap: 12 }}>
-          <Label>Tạo bộ câu hỏi</Label>
-          <Field placeholder="Tên bộ câu hỏi" value={draft.title} onChangeText={(title) => setDraft((old) => old ? { ...old, title } : old)} editable={!locked} />
-          <Action
-            title={draft.courseId ? `Môn học: ${courseName(draft.courseId) ?? "Môn đã chọn"}` : "Chọn môn học"}
-            onPress={() => setPicker("create")}
-            secondary
-            disabled={locked}
-          />
-          {!!createError && <Text accessibilityRole="alert" style={{ color: C.danger }}>{createError}</Text>}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            <Action title={saving ? "Đang lưu…" : "Lưu bộ câu hỏi"} onPress={create} disabled={locked} />
-            <Action title="Hủy" onPress={() => { if (!pendingSave.current) setDraft(null); }} secondary disabled={locked} />
-          </View>
-        </Card>
-      )}
-      {catalog.status === "loading" && <View style={{ flexDirection: "row", gap: 10 }}><ActivityIndicator color={C.indigo} /><Text style={{ color: C.muted }}>Đang tải bộ câu hỏi…</Text></View>}
-      {catalog.status === "error" && (
-        <Card style={{ gap: 10 }}>
-          <Text accessibilityRole="alert" style={{ color: C.danger }}>{catalog.message}</Text>
-          <Action title="Thử tải lại bộ câu hỏi" onPress={() => load()} secondary />
-        </Card>
-      )}
-      {catalog.status === "ready" && catalog.items.length === 0 && (
-        <Card><Text style={{ color: C.muted }}>{filter ? "Môn học này chưa có bộ câu hỏi." : "Bạn chưa có bộ câu hỏi nào."}</Text></Card>
-      )}
-      {catalog.status === "ready" && catalog.items.map((quiz) => (
-        <Card key={quiz.id} style={{ gap: 10 }}>
-          <Label>{quiz.title}</Label>
-          <Text style={{ color: C.muted }}>{quiz.course_title ?? "Chưa thuộc môn học"} · {quiz.question_count} câu hỏi</Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            <Action title="Quản lý bộ câu hỏi" onPress={() => setSelected(quiz)} secondary disabled={locked || draft !== null} />
-            <Action
-              title={startingQuizId === quiz.id ? "Đang mở lượt luyện tập…" : "Bắt đầu luyện tập"}
-              onPress={() => onStart(quiz)}
-              disabled={locked || draft !== null || quiz.question_count === 0}
-            />
-          </View>
-        </Card>
-      ))}
-      {catalog.status === "ready" && !!catalog.moreError && <Text accessibilityRole="alert" style={{ color: C.danger }}>{catalog.moreError}</Text>}
-      {catalog.status === "ready" && catalog.hasMore && (
-        <Action title={catalog.loadingMore ? "Đang tải thêm…" : catalog.moreError ? "Thử tải thêm" : "Xem thêm bộ câu hỏi"} onPress={() => load(catalog)} secondary disabled={locked || catalog.loadingMore} />
+        <Sheet title={picker === "create" ? "Chọn môn học cho bộ câu hỏi" : "Tạo bộ câu hỏi"}
+          onClose={picker === "create" ? () => setPicker(null) : cancelDraft}>
+          {picker === "create" ? <>
+            <CourseChoices courses={courseOptions} options={[]} selectedId={draft.courseId}
+              loading={courses.status === "loading"} error={courses.status === "error" ? "Không thể tải danh sách môn học." : ""}
+              onRetry={loadCourses} onSelect={chooseCourse} />
+            <Action title="Quay lại" secondary onPress={() => setPicker(null)} />
+          </> : <>
+            <Field label="Tên bộ câu hỏi" placeholder="Tên bộ câu hỏi" value={draft.title}
+              onChangeText={(title) => setDraft((old) => old ? { ...old, title } : old)} editable={!locked} />
+            <View style={{ gap: 6 }}>
+              <Text style={s.body}>Môn học</Text>
+              <Action title={draft.courseId ? `Môn học: ${courseName(draft.courseId) ?? "Môn đã chọn"}` : "Chọn môn học"}
+                icon="chevron-down" onPress={() => setPicker("create")} secondary disabled={locked} />
+            </View>
+            {!!createError && <Text accessibilityRole="alert" style={{ color: C.danger }}>{createError}</Text>}
+            <View style={s.actions}>
+              <Action title={saving ? "Đang lưu…" : "Lưu bộ câu hỏi"} icon="check" onPress={create} disabled={locked} />
+              <Action title="Hủy" onPress={cancelDraft} secondary disabled={locked} />
+            </View>
+          </>}
+        </Sheet>
       )}
       <CoursePicker
-        visible={picker !== null}
-        title={picker === "filter" ? "Lọc bộ câu hỏi theo môn học" : "Chọn môn học cho bộ câu hỏi"}
-        courses={courseOptions}
-        options={picker === "filter" ? [allCourses] : []}
-        loading={courses.status === "loading"}
-        error={courses.status === "error" ? "Không thể tải danh sách môn học." : ""}
-        onRetry={loadCourses}
-        onSelect={chooseCourse}
-        onClose={() => setPicker(null)}
+        visible={picker === "filter"} title="Lọc bộ câu hỏi theo môn học"
+        courses={courseOptions} options={[allCourses]} selectedId={filter ?? allCourses.id}
+        loading={courses.status === "loading"} error={courses.status === "error" ? "Không thể tải danh sách môn học." : ""}
+        onRetry={loadCourses} onSelect={chooseCourse} onClose={() => setPicker(null)}
       />
     </View>
   );

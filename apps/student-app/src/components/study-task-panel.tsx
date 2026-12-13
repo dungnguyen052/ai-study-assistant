@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
-import { ActivityIndicator, AppState, Modal, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, AppState, Pressable, View, useWindowDimensions } from "react-native";
 import { useAuth } from "../lib/auth";
 import { loadWithTimeout } from "../lib/load";
 import {
@@ -17,7 +17,7 @@ import {
 } from "../lib/study-tasks";
 import { C } from "../theme/tokens";
 import { StudyTaskForm, type StudyTaskCourses, type StudyTaskDraft } from "./study-task-form";
-import { Action, Card, Label } from "./ui";
+import { Action, Card, Icon, IconButton, Sheet, Text } from "./ui";
 
 export type { StudyTaskCourses } from "./study-task-form";
 
@@ -42,15 +42,24 @@ type Mutation = "save" | "delete" | "toggle";
 type LoadOptions = { append?: ReadyList; keep?: ReadyList; limit?: number };
 
 const previewSize = 5;
-const groupLabels = [
-  { key: "overdue", title: "Quá hạn", color: C.danger },
-  { key: "today", title: "Hôm nay", color: C.indigo },
-  { key: "upcoming", title: "Sắp đến hạn", color: C.ink },
-  { key: "undated", title: "Không có hạn", color: C.muted },
-] as const;
+const groupOrder = ["overdue", "today", "upcoming", "undated"] as const;
+
+function taskBadge(task: StudyTask, today: string) {
+  const due = task.deadline;
+  if (task.completed) return { label: "Xong", tint: C.softMint, color: C.green };
+  if (!due) return { label: "Không có hạn", tint: C.canvas, color: C.muted };
+  if (due < today) return { label: "Quá hạn", tint: C.softPeach, color: C.danger };
+  if (due === today) return { label: "Hôm nay", tint: C.softPeach, color: C.danger };
+  const [year, month, day] = today.split("-").map(Number);
+  const tomorrow = getLocalDateKey(new Date(year, month - 1, day + 1));
+  if (due === tomorrow) return { label: "Ngày mai", tint: C.softYellow, color: "#855000" };
+  const date = formatStudyTaskDate(due);
+  return { label: due.slice(0, 4) === today.slice(0, 4) ? date.slice(0, 5) : date, tint: C.lavender, color: C.deep };
+}
 
 export function StudyTaskPanel({ courses, onRetryCourses, courseId, disabled = false }: Props) {
   const { token, demo } = useAuth();
+  const { width, fontScale } = useWindowDimensions();
   const [active, setActive] = useState<TaskList>({ status: "loading" });
   const [completed, setCompleted] = useState<TaskList>({ status: "loading" });
   const [today, setToday] = useState(getLocalDateKey);
@@ -171,7 +180,7 @@ export function StudyTaskPanel({ courses, onRetryCourses, courseId, disabled = f
     let keep: ReadyList | undefined;
     if (previous || matches) {
       const groups = done ? null : groupStudyTasks(items, getLocalDateKey());
-      const sorted = groups ? groupLabels.flatMap(({ key }) => groups[key]) : items;
+      const sorted = groups ? groupOrder.flatMap((key) => groups[key]) : items;
       keep = {
         status: "ready",
         page: { items: sorted.slice(0, limit), has_more: false, has_due_today: null },
@@ -260,21 +269,71 @@ export function StudyTaskPanel({ courses, onRetryCourses, courseId, disabled = f
 
   const actionsLocked = disabled || busy !== null || draft !== null || pendingDelete !== null;
 
-  function renderTask(task: StudyTask) {
-    const courseName = !courseId && task.course_id && courses.status === "ready"
+  function renderTask(task: StudyTask, index: number) {
+    const courseName = task.course_id && courses.status === "ready"
       ? courses.data.find((course) => course.id === task.course_id)?.title
       : undefined;
+    const badge = taskBadge(task, today);
+    const fullDate = formatStudyTaskDate(task.deadline);
+    const detail = [courseName, task.completed || (task.deadline && task.deadline < today) ? fullDate : null]
+      .filter(Boolean).join(" · ");
+    const compact = width < 370 || fontScale > 1.2;
     return (
-      <View key={task.id} style={{ paddingVertical: 9, borderBottomWidth: 1, borderColor: C.stroke, gap: 8, flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
-        <View style={{ flexGrow: 1, flexBasis: 135, gap: 4 }}>
-          <Text style={{ color: C.ink, fontSize: 15, fontWeight: "800" }}>{task.title}</Text>
-          {!!courseName && <Text style={{ color: C.muted, fontSize: 13 }}>{courseName}</Text>}
-          {task.deadline && <Text style={{ color: C.muted, fontSize: 13 }}>{formatStudyTaskDate(task.deadline)}</Text>}
-        </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-          <TaskAction title={task.completed ? "Mở lại" : "Hoàn thành"} task={task} onPress={() => changeCompletion(task)} disabled={actionsLocked} primary />
-          <TaskAction title="Sửa" task={task} onPress={() => edit(task)} disabled={actionsLocked} />
-          <TaskAction title="Xóa" task={task} onPress={() => { setError(null); setPendingDelete(task); }} disabled={actionsLocked} />
+      <View key={task.id} style={{
+        paddingVertical: width < 620 ? 10 : 15, borderTopWidth: index ? 1 : 0, borderColor: C.stroke,
+        flexDirection: "row", alignItems: "center",
+      }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${task.completed ? "Mở lại" : "Hoàn thành"} ${task.title}`}
+          onPress={() => changeCompletion(task)}
+          disabled={actionsLocked}
+          style={({ pressed }) => ({
+            width: 48, minHeight: 48, marginLeft: -12, alignItems: "center", justifyContent: "center",
+            opacity: actionsLocked ? 0.5 : pressed ? 0.65 : 1,
+          })}
+        >
+          <View style={{
+            width: 22, height: 22, borderRadius: 8, borderWidth: 2, alignItems: "center", justifyContent: "center",
+            backgroundColor: task.completed ? C.green : C.white, borderColor: task.completed ? C.green : "#858DA7",
+          }}>
+            {task.completed && <Icon name="check" size={15} color={C.white} />}
+          </View>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Sửa ${task.title}`}
+          accessibilityHint={[courseName, badge.label, fullDate].filter(Boolean).join(", ")}
+          onPress={() => edit(task)}
+          disabled={actionsLocked}
+          style={({ pressed }) => ({
+            flex: 1, minWidth: 0, minHeight: 48, gap: 5, borderRadius: 8,
+            flexDirection: compact ? "column" : "row", alignItems: compact ? "flex-start" : "center",
+            justifyContent: compact ? "center" : "space-between", backgroundColor: pressed ? C.mist : "transparent",
+          })}
+        >
+          <View style={{ gap: 4, flexShrink: 1, minWidth: 0 }}>
+            <Text style={{
+              color: task.completed ? C.muted : C.ink, fontSize: width <= 390 ? 14 : 15,
+              fontWeight: "800", lineHeight: 21, textDecorationLine: task.completed ? "line-through" : "none",
+            }}>
+              {task.title}
+            </Text>
+            {!!detail && <Text style={{ color: C.muted, fontSize: 12, lineHeight: 17 }}>{detail}</Text>}
+          </View>
+          <Text style={{
+            fontSize: 12, fontWeight: "800", lineHeight: 18, color: badge.color, backgroundColor: badge.tint,
+            paddingHorizontal: 9, paddingVertical: 5, borderRadius: 18, overflow: "hidden",
+          }}>
+            {badge.label}
+          </Text>
+        </Pressable>
+        <View style={{ marginRight: -10 }}>
+          <IconButton
+            name="trash-2" label={`Xóa ${task.title}`} color={C.muted}
+            onPress={() => { setError(null); setPendingDelete(task); }}
+            disabled={actionsLocked}
+          />
         </View>
       </View>
     );
@@ -298,6 +357,7 @@ export function StudyTaskPanel({ courses, onRetryCourses, courseId, disabled = f
     }
 
     const groups = done ? null : groupStudyTasks(page.items, today);
+    const ordered = groups ? groupOrder.flatMap((key) => groups[key]) : page.items;
     return (
       <View style={{ gap: 12 }}>
         {refreshing && <Text accessibilityLiveRegion="polite" style={{ color: C.muted }}>Đang cập nhật nhiệm vụ…</Text>}
@@ -305,13 +365,10 @@ export function StudyTaskPanel({ courses, onRetryCourses, courseId, disabled = f
           <Text accessibilityRole="alert" style={{ color: C.danger }}>{refreshError}</Text>
           <Action title={done ? "Thử tải lại nhiệm vụ đã hoàn thành" : "Thử tải lại nhiệm vụ"} onPress={() => load(done, { keep: list, limit: list.nextOffset })} secondary />
         </>}
-        {!done && page.has_due_today === false && <Text style={{ color: C.muted }}>Bạn không có nhiệm vụ đến hạn hôm nay.</Text>}
-        {groups ? groupLabels.map(({ key, title, color }) => groups[key].length > 0 && (
-          <View key={key} style={{ gap: 4 }}>
-            <Text accessibilityRole="header" style={{ color, fontSize: 14, fontWeight: "800" }}>{title}</Text>
-            {groups[key].map(renderTask)}
-          </View>
-        )) : page.items.map(renderTask)}
+        <View>{ordered.map(renderTask)}</View>
+        {!done && page.has_due_today === false && (
+          <Text style={{ color: C.muted, fontSize: 13 }}>Bạn không có nhiệm vụ đến hạn hôm nay.</Text>
+        )}
         {!!moreError && <Text accessibilityRole="alert" style={{ color: C.danger }}>{moreError}</Text>}
         {!refreshing && !refreshError && page.has_more && (
           <Action
@@ -328,10 +385,25 @@ export function StudyTaskPanel({ courses, onRetryCourses, courseId, disabled = f
   if (demo || !token) return null;
 
   return (
-    <Card style={{ gap: 14, marginBottom: 24 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-        <Label>{courseId ? "Nhiệm vụ của môn học" : "Việc học hôm nay"}</Label>
-        {!draft && <Action title="Thêm nhiệm vụ" onPress={() => edit()} disabled={actionsLocked} />}
+    <Card style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Text
+            accessibilityRole="header" accessibilityLabel={courseId ? "Nhiệm vụ của môn học" : "Việc học hôm nay"}
+            face="heading" style={{ color: C.ink, fontSize: 23, fontWeight: "800", flexShrink: 1 }}
+          >
+            Việc cần làm
+          </Text>
+          {active.status === "ready" && (
+            <Text style={{
+              color: C.deep, backgroundColor: C.lavender, minWidth: 28, paddingHorizontal: 7, lineHeight: 28,
+              borderRadius: 16, overflow: "hidden", textAlign: "center", fontSize: 12, fontWeight: "800",
+            }}>
+              {active.page.items.length}{active.page.has_more ? "+" : ""}
+            </Text>
+          )}
+        </View>
+        <IconButton name="plus" label="Thêm nhiệm vụ" onPress={() => edit()} disabled={actionsLocked} outlined />
       </View>
       {draft && (
         <StudyTaskForm
@@ -346,49 +418,31 @@ export function StudyTaskPanel({ courses, onRetryCourses, courseId, disabled = f
           onCancel={() => { if (!pendingMutation.current) { setDraft(null); setError(null); } }}
         />
       )}
-      {!!notice && <Text accessibilityLiveRegion="polite" style={{ color: C.indigo }}>{notice}</Text>}
+      {!!notice && <Text accessibilityLiveRegion="polite" style={{ color: C.green, fontSize: 14 }}>{notice}</Text>}
       {error?.operation === "toggle" && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error.message}</Text>}
       {renderList(active, false)}
       <Action
         title={showCompleted ? "Ẩn nhiệm vụ đã hoàn thành" : "Xem nhiệm vụ đã hoàn thành"}
         onPress={toggleCompleted}
         disabled={busy !== null}
-        secondary
+        icon={showCompleted ? "chevron-up" : "chevron-down"}
+        tone="quiet"
+        compact
       />
       {showCompleted && renderList(completed, true)}
-      <Modal visible={pendingDelete !== null} transparent animationType="fade" onRequestClose={() => { if (!pendingMutation.current) setPendingDelete(null); }}>
-        <View style={{ flex: 1, backgroundColor: "rgba(38,48,73,0.4)", justifyContent: "center", alignItems: "center", padding: 20 }}>
-          <Card style={{ width: "100%", maxWidth: 480, gap: 12 }}>
-            <Label>Xóa nhiệm vụ này?</Label>
-            <Text style={{ color: C.ink, fontWeight: "700" }}>{pendingDelete?.title}</Text>
-            {error?.operation === "delete" && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error.message}</Text>}
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-              <Action title={busy === "delete" ? "Đang xóa…" : "Xác nhận xóa nhiệm vụ"} onPress={confirmDelete} disabled={disabled || busy !== null} />
-              <Action title="Hủy xóa" onPress={() => { setPendingDelete(null); setError(null); }} secondary disabled={busy !== null} />
-            </View>
-          </Card>
-        </View>
-      </Modal>
+      {pendingDelete && (
+        <Sheet title="Xóa nhiệm vụ này?" onClose={() => { if (!pendingMutation.current) setPendingDelete(null); }}>
+          <Text style={{ color: C.ink, fontWeight: "700" }}>{pendingDelete.title}</Text>
+          {error?.operation === "delete" && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error.message}</Text>}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            <Action
+              icon="trash-2" tone="danger" title={busy === "delete" ? "Đang xóa…" : "Xác nhận xóa nhiệm vụ"}
+              onPress={confirmDelete} disabled={disabled || busy !== null}
+            />
+            <Action title="Hủy xóa" onPress={() => { setPendingDelete(null); setError(null); }} secondary disabled={busy !== null} />
+          </View>
+        </Sheet>
+      )}
     </Card>
-  );
-}
-
-function TaskAction({ title, task, onPress, disabled, primary = false }: {
-  title: string;
-  task: StudyTask;
-  onPress: () => void;
-  disabled: boolean;
-  primary?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${title} ${task.title}`}
-      onPress={onPress}
-      disabled={disabled}
-      style={{ backgroundColor: primary ? C.softMint : C.white, borderRadius: 10, paddingHorizontal: 9, minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center", opacity: disabled ? 0.5 : 1 }}
-    >
-      <Text style={{ color: C.indigo, fontSize: 13, fontWeight: "700" }}>{title}</Text>
-    </Pressable>
   );
 }

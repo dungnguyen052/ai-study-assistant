@@ -1,6 +1,6 @@
 import { useNavigation, usePreventRemove } from "expo-router/react-navigation";
 import { useEffect, useReducer, useRef, useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 import { ApiError } from "../lib/api";
 import { loadWithTimeout } from "../lib/load";
 import {
@@ -8,7 +8,8 @@ import {
   type PracticeResult, type PracticeRun, type RunAction, type StartedAttempt,
 } from "../lib/practice";
 import { C } from "../theme/tokens";
-import { Action, Card, Label, Pill } from "./ui";
+import { Choice, practiceStyles as s } from "./practice-ui";
+import { Action, Card, Heading, Icon, IconButton, Pill, Sheet, Text } from "./ui";
 
 export type PracticeNavigationGuard = (open: () => void) => void;
 
@@ -23,6 +24,7 @@ type Props = {
 
 export function PracticeAttempt({ attempt, token, onFinished, onExit, onDiscard, setLeaveGuard }: Props) {
   const navigation = useNavigation();
+  const { width } = useWindowDimensions();
   const { questions } = attempt;
   const [run, dispatch] = useReducer(
     (state: PracticeRun, action: RunAction) => updatePracticeRun(state, action, questions),
@@ -160,76 +162,79 @@ export function PracticeAttempt({ attempt, token, onFinished, onExit, onDiscard,
     </Card>;
   }
 
+  const last = run.index === questions.length - 1;
   return (
-    <Card style={{ maxWidth: 720, gap: 16 }}>
-      <Label>{attempt.quiz_title}</Label>
-      {attempt.source_attempt_id && <Text style={{ color: C.muted }}>Lượt ôn câu sai</Text>}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <Pill tint={C.lavender}>Câu {run.index + 1}/{questions.length}</Pill>
-        <Text style={{ color: C.muted, fontWeight: "700" }}>Đã trả lời {answered}/{questions.length}</Text>
+    <View style={{ width: "100%", maxWidth: 860, alignSelf: "center" }}>
+      <View style={{ flexDirection: "row", gap: 12 }}>
+        <View style={{ flex: 1 }}><Heading sub={attempt.quiz_title}>Luyện tập</Heading></View>
+        <IconButton name="x" label="Đóng lượt luyện tập" outlined onPress={() => setDialog("exit")} disabled={busy !== null} />
       </View>
-      <View style={{ height: 7, backgroundColor: C.canvas, borderRadius: 8 }}>
-        <View style={{ height: 7, width: `${100 * answered / questions.length}%`, backgroundColor: C.indigo, borderRadius: 8 }} />
-      </View>
-      <ScrollView horizontal contentContainerStyle={{ gap: 6 }} keyboardShouldPersistTaps="handled">
-        {questions.map((item, index) => {
-          const selected = run.index === index;
-          const filled = run.selections[item.id] !== undefined;
-          return (
-            <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Câu ${index + 1}, ${filled ? "đã trả lời" : "chưa trả lời"}`}
-              aria-selected={selected} accessibilityState={{ selected }} disabled={busy !== null} onPress={() => dispatch({ type: "go", index })}
-              style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 10,
-                paddingHorizontal: 8, borderWidth: selected ? 2 : 1, borderColor: selected ? C.indigo : C.stroke,
-                backgroundColor: filled ? C.softMint : C.white }}>
-              <Text style={{ color: C.indigo, fontWeight: "800" }}>{index + 1}{filled ? " ✓" : ""}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-      <Text style={{ color: C.ink, fontSize: 22, lineHeight: 30, fontWeight: "900" }}>{question.prompt}</Text>
-      {question.options.map((option, index) => {
-        const selected = run.selections[question.id] === option.id;
-        const letter = "ABCDEF"[index];
-        const locked = busy !== null || run.submission !== null;
-        return (
-          <Pressable key={option.id} accessibilityRole="radio" accessibilityLabel={`${letter}. ${option.text}`}
-            aria-checked={selected} accessibilityState={{ checked: selected, disabled: locked }} disabled={locked}
-            onPress={() => dispatch({ type: "select", optionId: option.id })}
-            style={{ flexDirection: "row", alignItems: "center", gap: 14, padding: 14, borderRadius: 14,
-              borderWidth: selected ? 2 : 1, borderColor: selected ? C.indigo : C.stroke, backgroundColor: selected ? C.lavender : C.white }}>
-            <Text style={{ width: 24, color: C.indigo, fontWeight: "900" }}>{letter}</Text>
-            <Text style={{ color: C.ink, flex: 1 }}>{option.text}</Text>
-          </Pressable>
-        );
-      })}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Action title="Câu trước" secondary disabled={run.index === 0 || busy !== null} onPress={() => dispatch({ type: "go", index: run.index - 1 })} />
-        <Action title="Câu tiếp theo" secondary disabled={run.index === questions.length - 1 || busy !== null} onPress={() => dispatch({ type: "go", index: run.index + 1 })} />
-      </View>
-      {!!error && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Action title={busy === "submit" ? "Đang nộp bài…" : run.submission ? "Thử nộp lại" : "Nộp bài"} disabled={busy !== null} onPress={requestSubmit} />
-        <Action title={busy === "exit" ? "Đang thoát…" : "Thoát bài"} secondary disabled={busy !== null} onPress={() => setDialog("exit")} />
-      </View>
-      <Text style={{ color: C.muted, lineHeight: 19 }}>
-        {run.submission ? "Bạn có thể thử nộp lại với các đáp án đã chọn." : "Đáp án được giữ trên màn hình này. Lịch sử chỉ lưu bài đã nộp."}
-      </Text>
-      <Modal visible={dialog !== null} transparent animationType="fade" onRequestClose={closeDialog}>
-        <View style={{ flex: 1, backgroundColor: "rgba(38,48,73,0.4)", justifyContent: "center", alignItems: "center", padding: 20 }}>
-          <Card style={{ width: "100%", maxWidth: 480, gap: 12 }}>
-            <Label>{dialog === "submit" ? "Nộp bài có câu bỏ trống?" : "Thoát lượt làm?"}</Label>
-            <Text style={{ color: C.ink, lineHeight: 21 }}>
-              {dialog === "submit" ? `Bạn còn ${remaining} câu chưa trả lời. Các câu này sẽ được tính là sai.` : "Đáp án chưa nộp sẽ bị bỏ. Kết quả máy chủ đã lưu vẫn có trong lịch sử."}
-            </Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {dialog === "submit"
-                ? <Action title="Nộp bài có câu bỏ trống" onPress={() => void submit()} />
-                : <Action title="Xác nhận thoát bài" onPress={dialog === "navigate" ? leaveScreen : () => void exit()} />}
-              <Action title="Quay lại làm bài" secondary onPress={closeDialog} />
-            </View>
-          </Card>
+      <Card style={{ gap: width < 640 ? 14 : 20 }}>
+        <View style={s.between}>
+          <Pill tint={C.softMint}>{attempt.source_attempt_id ? "Lượt ôn câu sai" : "Bài gốc"}</Pill>
+          <Text style={s.small} accessibilityLiveRegion="polite">Đã trả lời {answered}/{questions.length}</Text>
         </View>
-      </Modal>
-    </Card>
+        <View style={s.progress} accessibilityRole="progressbar" accessibilityLabel="Số câu đã trả lời"
+          accessibilityValue={{ min: 0, max: questions.length, now: answered }}>
+          <View style={{ flex: 1, width: `${100 * answered / questions.length}%`, backgroundColor: C.indigo, borderRadius: 8 }} />
+        </View>
+        <View style={s.row}>
+          <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ gap: 9 }} keyboardShouldPersistTaps="handled">
+            {questions.map((item, index) => {
+              const selected = run.index === index;
+              const filled = run.selections[item.id] !== undefined;
+              return (
+                <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Câu ${index + 1}, ${filled ? "đã trả lời" : "chưa trả lời"}`}
+                  aria-selected={selected} accessibilityState={{ selected }} disabled={busy !== null} onPress={() => dispatch({ type: "go", index })}
+                  style={({ pressed }) => ({
+                    ...s.row, minWidth: 44, minHeight: 44, gap: 4, justifyContent: "center", borderRadius: 12, paddingHorizontal: 8,
+                    borderWidth: selected ? 2 : 1, borderColor: selected ? C.indigo : C.border,
+                    backgroundColor: selected || pressed ? C.softLavender : filled ? C.softMint : C.white,
+                  })}>
+                  <Text style={{ ...s.body, color: selected ? C.indigo : C.ink }}>{index + 1}</Text>
+                  {filled && <Icon name="check" color={C.green} size={14} />}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          <Text style={s.small}>Câu {run.index + 1}/{questions.length}</Text>
+        </View>
+        <Text face="heading" accessibilityRole="header" style={{ color: C.ink, fontSize: width < 600 ? 21 : 24, lineHeight: 31, fontWeight: "800" }}>{question.prompt}</Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel={question.prompt} style={{ flexDirection: "row", flexWrap: "wrap", gap: width < 600 ? 12 : 17 }}>
+          {question.options.map((option, index) => (
+            <Choice key={option.id} text={option.text} index={index} selected={run.selections[question.id] === option.id}
+              disabled={busy !== null || run.submission !== null} onPress={() => dispatch({ type: "select", optionId: option.id })} />
+          ))}
+        </View>
+        {!!error && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>}
+        <View style={s.between}>
+          {run.index === 0
+            ? <Action title={busy === "exit" ? "Đang thoát…" : "Thoát bài"} tone="quiet" disabled={busy !== null} onPress={() => setDialog("exit")} />
+            : <Action title="Câu trước" icon="arrow-left" secondary compact disabled={busy !== null} onPress={() => dispatch({ type: "go", index: run.index - 1 })} />}
+          <View style={s.actions}>
+            <Action title={busy === "submit" ? "Đang nộp bài…" : run.submission ? "Thử nộp lại" : "Nộp bài"}
+              compact icon={last || run.submission ? "check" : undefined} tone={!last && !run.submission ? "quiet" : "primary"}
+              disabled={busy !== null} onPress={requestSubmit} />
+            {!last && <Action title="Câu tiếp" accessibilityLabel="Câu tiếp theo" icon="arrow-right" compact disabled={busy !== null} onPress={() => dispatch({ type: "go", index: run.index + 1 })} />}
+          </View>
+        </View>
+        <View style={{ ...s.panel, backgroundColor: C.softMint }}>
+          <Text style={{ ...s.muted, color: C.green }}>{run.submission ? "Bạn có thể thử nộp lại với các đáp án đã chọn." : "Kết quả sẽ được lưu vào Tiến độ sau khi nộp."}</Text>
+        </View>
+      </Card>
+      {dialog && (
+        <Sheet title={dialog === "submit" ? "Nộp bài có câu bỏ trống?" : "Thoát lượt làm?"} onClose={closeDialog}>
+          <Text style={s.muted}>
+            {dialog === "submit" ? `Bạn còn ${remaining} câu chưa trả lời. Các câu này sẽ được tính là sai.` : "Đáp án chưa nộp sẽ bị bỏ. Kết quả máy chủ đã lưu vẫn có trong lịch sử."}
+          </Text>
+          <View style={s.actions}>
+            {dialog === "submit"
+              ? <Action title="Nộp bài có câu bỏ trống" onPress={() => void submit()} />
+              : <Action title="Xác nhận thoát bài" tone="danger" onPress={dialog === "navigate" ? leaveScreen : () => void exit()} />}
+            <Action title="Quay lại làm bài" secondary onPress={closeDialog} />
+          </View>
+        </Sheet>
+      )}
+    </View>
   );
 }

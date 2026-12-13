@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
-import { ActivityIndicator, Modal, Text, View } from "react-native";
+import { ActivityIndicator, View, useWindowDimensions } from "react-native";
 import { useAuth } from "../lib/auth";
 import { loadWithTimeout } from "../lib/load";
 import { practiceApi, practiceErrorMessage, type QuestionInput, type QuizDetail, type QuizQuestion, type QuizSet } from "../lib/practice";
 import { C } from "../theme/tokens";
 import { PracticeQuestionForm } from "./practice-question-form";
-import { Action, Card, Label, Field } from "./ui";
+import { practiceStyles as s } from "./practice-ui";
+import { Action, Card, Label, Field, Heading, Icon, IconButton, Sheet, Text } from "./ui";
 
 type Props = {
   quiz: QuizSet;
@@ -22,6 +23,7 @@ type Deletion = { kind: "quiz" } | { kind: "question"; question: QuizQuestion };
 
 export function PracticeQuizEditor({ quiz, onStart, starting, onUpdate, onClose, onDeleted }: Props) {
   const { token } = useAuth();
+  const compact = useWindowDimensions().width < 640;
   const { id } = quiz;
   const [detail, setDetail] = useState<QuizDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -150,31 +152,36 @@ export function PracticeQuizEditor({ quiz, onStart, starting, onUpdate, onClose,
     });
   }
 
+  function closeTitle() {
+    if (!operation.current) setTitleDraft(null);
+  }
+  function closeDelete() {
+    if (!operation.current) setDeletion(null);
+  }
+
   return (
-    <View style={{ gap: 14 }}>
-      <Action title="← Danh sách bộ câu hỏi" onPress={onClose} secondary disabled={locked || editing} />
-      <Card tint={C.softMint} style={{ gap: 10 }}>
-        <Label>{displayedQuiz.title}</Label>
-        <Text style={{ color: C.muted }}>{displayedQuiz.course_title ?? "Chưa thuộc môn học"} · {displayedQuiz.question_count} câu hỏi</Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-          <Action title="Sửa tên bộ câu hỏi" onPress={() => { setTitleDraft(displayedQuiz.title); setError(""); }} secondary disabled={!editable} />
-          <Action title="Xóa bộ câu hỏi" onPress={() => { setDeletion({ kind: "quiz" }); setError(""); }} secondary disabled={!editable} />
-          <Action title={starting ? "Đang mở lượt luyện tập…" : "Bắt đầu luyện tập"} onPress={() => onStart(displayedQuiz)} disabled={!editable || displayedQuiz.question_count === 0} />
+    <View style={{ width: "100%", maxWidth: 920 }}>
+      <View style={{ alignSelf: "flex-start" }}>
+        <Action title="Luyện tập" accessibilityLabel="← Danh sách bộ câu hỏi" icon="chevron-left" compact tone="quiet" onPress={onClose} disabled={locked || editing} />
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
+        <View style={{ flex: 1 }}>
+          <Heading sub={`${displayedQuiz.course_title ?? "Chưa thuộc môn học"} · ${displayedQuiz.question_count} câu hỏi`}>{displayedQuiz.title}</Heading>
         </View>
-      </Card>
+        <Action title={starting ? "Đang mở…" : "Làm bài"} accessibilityLabel={starting ? "Đang mở lượt luyện tập…" : "Bắt đầu luyện tập"}
+          icon="play" compact={compact} onPress={() => onStart(displayedQuiz)} disabled={!editable || displayedQuiz.question_count === 0} />
+      </View>
       {titleDraft !== null && (
-        <Card style={{ gap: 12 }}>
-          <Label>Sửa tên bộ câu hỏi</Label>
-          <Field placeholder="Tên bộ câu hỏi" value={titleDraft} onChangeText={setTitleDraft} editable={!locked} />
+        <Sheet title="Sửa tên bộ câu hỏi" onClose={closeTitle}>
+          <Field label="Tên bộ câu hỏi" placeholder="Tên bộ câu hỏi" value={titleDraft} onChangeText={setTitleDraft} editable={!locked} />
           {!!error && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            <Action title={busy === "title" ? "Đang lưu…" : "Lưu bộ câu hỏi"} onPress={saveTitle} disabled={locked} />
-            <Action title="Hủy" onPress={() => { if (!operation.current) setTitleDraft(null); }} secondary disabled={locked} />
+          <View style={s.actions}>
+            <Action title={busy === "title" ? "Đang lưu…" : "Lưu bộ câu hỏi"} icon="check" onPress={saveTitle} disabled={locked} />
+            <Action title="Hủy" onPress={closeTitle} secondary disabled={locked} />
           </View>
-        </Card>
+        </Sheet>
       )}
-      {!!notice && <Text accessibilityLiveRegion="polite" style={{ color: C.indigo }}>{notice}</Text>}
-      {loading && <View style={{ flexDirection: "row", gap: 10 }}><ActivityIndicator color={C.indigo} /><Text style={{ color: C.muted }}>Đang tải câu hỏi…</Text></View>}
+      {loading && <View style={s.row}><ActivityIndicator color={C.indigo} /><Text style={s.muted}>Đang tải câu hỏi…</Text></View>}
       {!!loadError && (
         <Card style={{ gap: 10 }}>
           <Text accessibilityRole="alert" style={{ color: C.danger }}>{loadError}</Text>
@@ -182,29 +189,49 @@ export function PracticeQuizEditor({ quiz, onStart, starting, onUpdate, onClose,
         </Card>
       )}
       {visibleDetail && (
-        <>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+        <Card style={{ gap: 16 }}>
+          <View style={s.between}>
             <Label>Câu hỏi trong bộ</Label>
-            <Action title="Thêm câu hỏi" onPress={() => { setQuestionDraft({}); setError(""); }} disabled={!editable || visibleDetail.questions.length >= 100} />
+            <Action title="Thêm câu" accessibilityLabel="Thêm câu hỏi" icon="plus" tone="quiet" compact
+              onPress={() => { setQuestionDraft({}); setError(""); }} disabled={!editable || visibleDetail.questions.length >= 100} />
           </View>
-          {visibleDetail.questions.length === 0 && <Card><Text style={{ color: C.muted }}>Bộ này chưa có câu hỏi. Thêm câu hỏi để bắt đầu luyện tập.</Text></Card>}
-          {visibleDetail.questions.length >= 100 && <Text style={{ color: C.muted }}>Bộ câu hỏi đã đạt giới hạn 100 câu.</Text>}
+          {!!notice && <Text accessibilityLiveRegion="polite" style={{ ...s.small, color: C.green }}>{notice}</Text>}
+          {visibleDetail.questions.length === 0 && <Text style={s.muted}>Bộ này chưa có câu hỏi. Thêm câu hỏi để bắt đầu luyện tập.</Text>}
+          {visibleDetail.questions.length >= 100 && <Text style={s.muted}>Bộ câu hỏi đã đạt giới hạn 100 câu.</Text>}
           {visibleDetail.questions.map((question, index) => (
-            <Card key={question.id} style={{ gap: 10 }}>
-              <Text style={{ color: C.ink, fontWeight: "800", fontSize: 16 }}>{index + 1}. {question.prompt}</Text>
-              {question.options.map((option) => (
-                <Text key={option.id} style={{ color: option.id === question.correct_option_id ? C.indigo : C.muted }}>
-                  {option.id === question.correct_option_id ? "✓ " : "• "}{option.text}
-                </Text>
-              ))}
-              {question.explanation && <Text style={{ color: C.muted }}>{question.explanation}</Text>}
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-                <Action title={`Sửa câu hỏi ${index + 1}`} onPress={() => { setQuestionDraft({ question }); setError(""); }} secondary disabled={!editable} />
-                <Action title={`Xóa câu hỏi ${index + 1}`} onPress={() => { setDeletion({ kind: "question", question }); setError(""); }} secondary disabled={!editable} />
+            <View key={question.id} style={{ ...s.inset, padding: compact ? 14 : 18, gap: 10 }}>
+              <View style={{ ...s.row, gap: 0 }}>
+                <Text style={{ ...s.body, flex: 1 }}>{index + 1}. {question.prompt}</Text>
+                <IconButton name="pen-line" label={`Sửa câu hỏi ${index + 1}`} onPress={() => { setQuestionDraft({ question }); setError(""); }} disabled={!editable} />
+                <IconButton name="trash-2" label={`Xóa câu hỏi ${index + 1}`} onPress={() => { setDeletion({ kind: "question", question }); setError(""); }} disabled={!editable} />
               </View>
-            </Card>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
+                {question.options.map((option) => {
+                  const correct = option.id === question.correct_option_id;
+                  const color = correct ? C.green : C.muted;
+                  return (
+                    <View key={option.id} style={{ ...s.row, flexBasis: 280, flexGrow: 1, flexShrink: 1, minHeight: 26 }}>
+                      <Icon name={correct ? "circle-check" : "circle"} color={color} size={17} />
+                      <Text accessibilityLabel={correct ? `Đáp án đúng: ${option.text}` : option.text}
+                        style={{ color, flex: 1, fontWeight: correct ? "700" : "500" }}>{option.text}</Text>
+                    </View>
+                  );
+                })}
+              </View>
+              {!!question.explanation && (
+                <View style={{ ...s.panel, backgroundColor: C.softMint, marginTop: 4 }}>
+                  <Text style={{ ...s.small, color: C.green }}>{question.explanation}</Text>
+                </View>
+              )}
+            </View>
           ))}
-        </>
+          <View style={s.between}>
+            <Action title="Đổi tên bộ" accessibilityLabel="Sửa tên bộ câu hỏi" icon="pen-line" compact
+              onPress={() => { setTitleDraft(displayedQuiz.title); setError(""); }} secondary disabled={!editable} />
+            <Action title="Xóa bộ câu hỏi" icon="trash-2" compact tone="danger"
+              onPress={() => { setDeletion({ kind: "quiz" }); setError(""); }} disabled={!editable} />
+          </View>
+        </Card>
       )}
       {questionDraft && (
         <PracticeQuestionForm
@@ -217,20 +244,16 @@ export function PracticeQuizEditor({ quiz, onStart, starting, onUpdate, onClose,
           onCancel={() => { if (!operation.current) setQuestionDraft(null); }}
         />
       )}
-      <Modal visible={deletion !== null} transparent animationType="fade" onRequestClose={() => { if (!operation.current) setDeletion(null); }}>
-        <View style={{ flex: 1, backgroundColor: "rgba(38,48,73,0.4)", justifyContent: "center", alignItems: "center", padding: 20 }}>
-          <Card style={{ width: "100%", maxWidth: 480, gap: 12 }}>
-            <Label>{deletion?.kind === "quiz" ? "Xóa bộ câu hỏi này?" : "Xóa câu hỏi này?"}</Label>
-            <Text style={{ color: C.ink, fontWeight: "700" }} numberOfLines={3}>{deletion?.kind === "question" ? deletion.question.prompt : displayedQuiz.title}</Text>
-            {deletion?.kind === "quiz" && <Text style={{ color: C.muted }}>Các câu hỏi trong bộ sẽ bị xóa. Kết quả đã nộp vẫn còn trong lịch sử.</Text>}
-            {!!error && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>}
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-              <Action title={busy === "delete" ? "Đang xóa…" : deletion?.kind === "quiz" ? "Xác nhận xóa bộ câu hỏi" : "Xác nhận xóa câu hỏi"} onPress={remove} disabled={locked} />
-              <Action title="Hủy xóa" onPress={() => { if (!operation.current) setDeletion(null); }} secondary disabled={locked} />
-            </View>
-          </Card>
+      {deletion && <Sheet title={deletion.kind === "quiz" ? "Xóa bộ câu hỏi này?" : "Xóa câu hỏi này?"} onClose={closeDelete}>
+        <Text style={s.body} numberOfLines={3}>{deletion.kind === "question" ? deletion.question.prompt : displayedQuiz.title}</Text>
+        {deletion.kind === "quiz" && <Text style={s.muted}>Các câu hỏi trong bộ sẽ bị xóa. Kết quả đã nộp vẫn còn trong lịch sử.</Text>}
+        {!!error && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>}
+        <View style={s.actions}>
+          <Action title={busy === "delete" ? "Đang xóa…" : deletion.kind === "quiz" ? "Xác nhận xóa bộ câu hỏi" : "Xác nhận xóa câu hỏi"}
+            tone="danger" icon="trash-2" onPress={remove} disabled={locked} />
+          <Action title="Hủy xóa" onPress={closeDelete} secondary disabled={locked} />
         </View>
-      </Modal>
+      </Sheet>}
     </View>
   );
 }
