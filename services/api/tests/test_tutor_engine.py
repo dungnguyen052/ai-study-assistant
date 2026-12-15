@@ -284,3 +284,86 @@ def test_generate_quiz_from_notes_returns_validated_questions(tutor_client):
     assert data['status'] == 'generated'
     assert len(data['questions']) == 1
     assert data['questions'][0]['correct_option_index'] == 0
+
+
+def test_generate_quiz_can_use_specific_owned_notes(tutor_client):
+    client, complete, _oracle = tutor_client
+    owner = auth(client, 'notes-quiz@example.com')
+    other = auth(client, 'notes-quiz-other@example.com')
+    picked = client.post('/api/v1/notes', headers=owner, json={
+        'title': 'Chép từ ảnh (Gemini)', 'content': 'Định lý Pythagore: trong tam giác vuông, bình phương cạnh huyền bằng tổng bình phương hai cạnh góc vuông: a^2 + b^2 = c^2.',
+    }).json()
+    client.post('/api/v1/notes', headers=owner, json={
+        'title': 'Ghi chú khác', 'content': 'Chiến dịch Điện Biên Phủ kết thúc thắng lợi ngày 7 tháng 5 năm 1954.',
+    })
+    complete.reset_mock()
+    complete.return_value = json.dumps({'prompt': 'Định lý Pythagore nói gì?', 'options': ['a^2 + b^2 = c^2', 'a + b = c', 'a = b', 'c = 0'],
+                                        'correct_option_index': 0, 'explanation': 'Theo ghi chú.'}, ensure_ascii=False)
+    res = client.post('/api/v1/tutor/generate-quiz', headers=owner, json={'count': 1, 'note_ids': [picked['id']]})
+    assert res.status_code == 200 and res.json()['status'] == 'generated'
+    sent = json.loads(complete.call_args.args[1][1]['content'])
+    assert 'Pythagore' in sent['source']['excerpt'] and sent['source']['title'] == 'Chép từ ảnh (Gemini)'
+    assert client.post('/api/v1/tutor/generate-quiz', headers=other, json={'note_ids': [picked['id']]}).status_code == 404
+    assert client.post('/api/v1/tutor/generate-quiz', headers=owner,
+                       json={'note_ids': [picked['id']], 'document_ids': ['x']}).status_code == 422
+
+
+def test_generated_quiz_drops_questions_whose_working_contradicts_the_key():
+    from app.schemas.practice import QuestionWrite
+    from app.services.tutor_engine import explanation_contradicts_answer
+
+    def q(options, index, explanation):
+        return QuestionWrite(prompt='Câu hỏi?', options=options, correct_option_index=index, explanation=explanation)
+
+    # Lời giải ra x = 9 nhưng đáp án đánh dấu x = 11: loại.
+    assert explanation_contradicts_answer(q(['x = 13', 'x = 15', 'x = 17', 'x = 11'], 3,
+                                            '3(x - 2) + 4 = 2x + 7 → 3x - 6 + 4 = 2x + 7 → 3x - 2 = 2x + 7 → x = 9.'))
+    # Khớp nhau (kể cả dấu phẩy thập phân và đơn vị): giữ.
+    assert not explanation_contradicts_answer(q(['37,68', '188,4', '18,84', '3,14'], 2,
+                                                'S = 2 x pi x r = 2 x 3,14 x 3 = 18,84 (cm²).'))
+    assert not explanation_contradicts_answer(q(['x = 25', 'x = 10', 'x = 5', 'x = 0'], 2, 'Phương trình có nghiệm x = 5.'))
+    assert not explanation_contradicts_answer(q(['28,26 cm²', '18,84 cm²', '9,42 cm²', '6 cm²'], 0,
+                                                'S = 3,14 × 3² = 28,26 cm².'))
+    # Đáp án là chữ, hoặc lời giải không có kết quả số: không đụng tới.
+    assert not explanation_contradicts_answer(q(['Lục lạp', 'Ti thể', 'Nhân', 'Ribôxôm'], 0, 'Quang hợp diễn ra ở lục lạp.'))
+    assert not explanation_contradicts_answer(q(['25-35 °C', '0-10 °C', '50 °C', '100 °C'], 0, 'Theo học liệu.'))
+
+
+def test_correction_uses_the_code_checker_and_overrides_invented_mistakes(tutor_client):
+    client, complete, _ = tutor_client
+    headers = auth(client, 'checker@example.com')
+    complete.reset_mock()
+    complete.return_value = 'Lời giải bắt đầu sai từ bước: 2x = 8. Sửa lại: x = 4 : 2 = 4.'
+    reply = client.post(TUTOR_URL, headers=headers, json={
+        'mode': 'correct', 'question': 'Giải phương trình: 2x + 3 = 11',
+        'student_attempt': '2x + 3 = 11\n2x = 11 - 3\n2x = 8\nx = 4'}).json()
+    assert reply['status'] == 'answered' and reply['verified'] is True
+    assert reply['answer'].startswith('Bài làm đúng.') and 'x = 4' in reply['answer']
+    sent = json.loads(complete.call_args.args[1][1]['content'])
+    assert sent['verified_check'] == {'verdict': 'correct', 'kind': 'equation',
+                                      'reason': 'Mọi bước biến đổi đều giữ đúng nghiệm của phương trình.', 'answer': 'x = 4'}
+
+
+def test_quiz_questions_must_come_from_the_source():
+    from app.schemas.practice import QuestionWrite
+    from app.services.tutor_engine import quiz_problem
+
+    chart = ('Điểm trung bình môn Toán theo học kỳ - Lớp 10A\nLớp 10A - HK1 2023: 6,2\nTrung bình toàn khối - HK1 2023: 6,8\n'
+             'Lớp 10A - HK2 2024: 8,1\nTrung bình toàn khối - HK2 2024: 7,3')
+    vocab = 'Unit 4 - Vocabulary: Environment\npollution (n) = sự ô nhiễm\nrenewable (adj) = có thể tái tạo\ndeforestation (n) = nạn phá rừng'
+
+    def q(prompt, options, index):
+        return QuestionWrite(prompt=prompt, options=options, correct_option_index=index, explanation='Theo học liệu.')
+
+    # Các câu bịa thật từ lần test ảnh 04 và Q2.
+    assert quiz_problem(q('Lớp nào có điểm cao nhất học kỳ 2?', ['Lớp 10A3', 'Lớp 10A4', 'Lớp 10A2', 'Lớp 10A1'], 2), chart)
+    assert quiz_problem(q('Lớp 7B có điểm trung bình là bao nhiêu?', ['7,4', '7,3', '8,1', '7,0'], 1), chart)
+    assert quiz_problem(q('Điểm của lớp 10A trong học kỳ là?', ['10 điểm', '7,5 điểm', '9,5 điểm', '8,5 điểm'], 3), chart)
+    assert quiz_problem(q('Từ nào không liên quan đến môi trường?', ['mây', 'cây xanh', 'bụi', 'bóng đá'], 3), vocab)
+    assert quiz_problem(q("'renewable' nghĩa là gì?", ['Có thể tái tạo và sử dụng lại', 'Có thể thay thế',
+                                                          'Có thể tái tạo được', 'Có thể tái tạo'], 3), vocab)
+    assert quiz_problem(q('Từ nào có nghĩa là "giảm bớt"?', ['tái chế', 'sự ô nhiễm', 'nạn phá rừng', 'giảm bớt'], 3),
+                        vocab + '\nreduce (v) = giảm bớt')
+    # Câu bám tài liệu được giữ.
+    assert quiz_problem(q('Điểm HK2 2024 của lớp 10A là bao nhiêu?', ['6,2', '8,1', '7,3', '6,8'], 1), chart) is None
+    assert quiz_problem(q("Từ 'pollution' nghĩa là gì?", ['Sự phát triển', 'Sự ô nhiễm', 'Sự tàn phá', 'Sự thay đổi khí hậu'], 1), vocab) is None

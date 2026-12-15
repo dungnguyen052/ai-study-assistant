@@ -5,6 +5,8 @@ os.environ['JWT_SECRET'] = 'test-secret-do-not-use-outside-tests'
 os.environ['TUTOR_ENABLED'] = 'false'
 os.environ.pop('TUTOR_SELECTION_PATH', None)
 os.environ.pop('TUTOR_LLM_API_KEY', None)
+os.environ['VISION_ENABLED'] = 'false'
+os.environ.pop('GEMINI_API_KEY', None)
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine

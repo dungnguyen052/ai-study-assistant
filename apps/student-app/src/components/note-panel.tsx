@@ -383,6 +383,8 @@ export function NotePanel({
                 onPress={() => router.push({ pathname: "/tutor", params: { course_id: active.course_id! } })} />
               <Action title="Mở môn học" icon="book-open" secondary
                 onPress={() => router.navigate({ pathname: "/course/[id]", params: { id: active.course_id! } })} />
+              <Action title="Thêm từ ảnh" icon="camera" secondary
+                onPress={() => router.push({ pathname: "/tutor", params: { mode: "image", course_id: active.course_id! } })} />
             </View>}
           </Card>
           {!!active.course_id && <Card style={{ gap: 8, width: width >= 1160 ? "33%" : "100%" }}>

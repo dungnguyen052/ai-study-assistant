@@ -256,6 +256,8 @@ export default function CourseSpace() {
                   <Text style={{ fontSize: 14 }}>Ôn bài cùng Gia sư AI.</Text>
                   <Action title="Hỏi gia sư" icon="sparkles" compact disabled={deleting}
                     onPress={() => router.push({ pathname: "/tutor", params: { course_id: id } })} />
+                  <Action title="Đọc ảnh bài tập" icon="camera" compact secondary disabled={deleting}
+                    onPress={() => router.push({ pathname: "/tutor", params: { mode: "image", course_id: id } })} />
                 </View>
               </Card>
             </View>}

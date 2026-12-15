@@ -23,6 +23,7 @@ export type TutorPractice = { prompt: string; options: string[]; correct_option_
 export type QuizGenerateRequestBody = {
   course_id?: string;
   document_ids?: string[];
+  note_ids?: string[];
   topic?: string;
   count?: number;
   seed?: number;
@@ -41,6 +42,8 @@ export type TutorReply = {
   model: "base" | "final" | null;
   citations: Citation[];
   practice: TutorPractice | null;
+  /** Sửa bài: kết luận đã được bộ kiểm tra bằng code của máy chủ xác nhận. */
+  verified?: boolean;
 };
 export type ReplyView = { tone: "answer" | "warning" | "info"; title: string; body: string; modelLabel: string | null };
 

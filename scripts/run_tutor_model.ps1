@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Chạy server model của AI Tutor (llama.cpp) chỉ trên 127.0.0.1.
 

@@ -11,7 +11,16 @@
     "web": {"bundler": "metro", "name": "AI Study Assistant"},
     "ios": {"supportsTablet": true, "bundleIdentifier": "com.example.aistudyassistant"},
     "android": {"package": "com.example.aistudyassistant", "edgeToEdgeEnabled": true},
-    "plugins": ["expo-router", "expo-document-picker", "expo-splash-screen"],
+    "plugins": [
+      "expo-router",
+      "expo-document-picker",
+      "expo-splash-screen",
+      ["expo-image-picker", {
+        "photosPermission": "Cho phép chọn ảnh bài tập để gia sư AI đọc và giải thích.",
+        "cameraPermission": "Cho phép chụp ảnh bài tập để gia sư AI đọc và giải thích.",
+        "microphonePermission": false
+      }]
+    ],
     "experiments": {"typedRoutes": false}
   }
 }

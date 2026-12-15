@@ -8,7 +8,10 @@
     "web": "npm run web --workspace @study/student-app",
     "android": "npm run android --workspace @study/student-app",
     "typecheck": "npm run typecheck --workspace @study/student-app",
-    "doctor": "npm exec --workspace @study/student-app -- expo-doctor"
+    "doctor": "npm exec --workspace @study/student-app -- expo-doctor",
+    "dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1",
+    "dev:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 -Stop",
+    "dev:status": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 -Status"
   },
   "engines": {"node": ">=22.13.0"}
 }
