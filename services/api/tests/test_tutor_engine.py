@@ -367,3 +367,28 @@ def test_quiz_questions_must_come_from_the_source():
     # Câu bám tài liệu được giữ.
     assert quiz_problem(q('Điểm HK2 2024 của lớp 10A là bao nhiêu?', ['6,2', '8,1', '7,3', '6,8'], 1), chart) is None
     assert quiz_problem(q("Từ 'pollution' nghĩa là gì?", ['Sự phát triển', 'Sự ô nhiễm', 'Sự tàn phá', 'Sự thay đổi khí hậu'], 1), vocab) is None
+
+
+def test_quiz_rejects_counting_two_correct_options_and_contradicting_explanations():
+    """Câu sai thật từ lần thử tay v2 (Q01, Q02, T01) bị loại; câu bám đúng tài liệu được giữ."""
+    from app.schemas.practice import QuestionWrite
+    from app.services.tutor_engine import quiz_problem
+
+    def q(prompt, options, correct, expl):
+        return QuestionWrite(prompt=prompt, options=options, correct_option_index=correct, explanation=expl)
+
+    water = ("Phân tử nước gồm 2 nguyên tử hiđro và 1 nguyên tử oxi, công thức hóa học là H2O. Nước tinh khiết là chất lỏng không màu, không mùi, không vị. "
+     "Ở áp suất 1 atm, nước sôi ở 100 °C và đông đặc ở 0 °C. Khối lượng riêng của nước là 1 g/cm³. Nước tác dụng với một số kim loại mạnh như natri tạo thành bazơ và khí hiđro. "
+     "Nước tác dụng với một số oxit bazơ như CaO tạo thành bazơ Ca(OH)2.")
+    tkb = "THỜI KHÓA BIỂU LỚP 10A1\nTiết, Thứ 2, Thứ 3, Thứ 4, Thứ 5, Thứ 6\n1, Chào cờ, Toán, Ngữ văn, Vật lí, Tiếng Anh\n2, Toán, Hóa học, Ngữ văn, Toán, Sinh học\n3, Vật lí, Tiếng Anh, Lịch sử, Tin học, Toán\n4, Ngữ văn, Thể dục, Địa lí, GDQP, Sinh hoạt"
+    cell = "Chủ đề 2: Tế bào\nTế bào là đơn vị cơ bản của sự sống.\nCó hai loại: tế bào nhân sơ và tế bào nhân thực."
+    cases = [
+     ('Q01 c1 (2 đáp án đúng) -> loại', water, q('Tính chất hóa học của nước bao gồm điều gì?', ['Tác dụng với oxit bazơ như CaO tạo thành bazơ Ca(OH)2', 'Tác dụng với các chất khí như CO2 tạo thành axit cacbonic', 'Tác dụng với kim loại mạnh như natri tạo thành bazơ và khí hiđro', 'Tác dụng với oxit axit như CO2 tạo thành muối và nước'], 0, 'Theo học liệu, nước tác dụng với oxit bazơ như CaO tạo thành bazơ Ca(OH)2.')),
+     ('Q01 c2 (tốt) -> giữ', water, q('Khối lượng riêng của nước là bao nhiêu?', ['100 g/cm³', '10 g/cm³', '1 g/cm³', '1000 g/cm³'], 2, 'Theo học liệu, khối lượng riêng của nước là 1 g/cm³.')),
+     ('Q02 c2 (lời giải khác đáp án, avoid_) -> loại', cell, q('Tế bào nhân thực khác tế bào nhân sơ ở điểm nào dưới đây?', ['Tế bào nhân thực có nhân dạng hạt, tế bào nhân sơ không có nhân rõ.', 'Tế bào nhân thực có nhân rõ, tế bào nhân sơ có nhân dạng hạt.', 'Tế bào nhân thực có nhân rõ, tế bào nhân sơ không có nhân rõ.', 'Tế bào nhân thực có nhân dạng hạt, tế bào nhân sơ có nhân rõ.'], 1, 'Theo học liệu, tế bào nhân thực có nhân rõ, tế bào nhân sơ không có nhân rõ. Câu này không nằm trong avoid_answers nên được chọn làm câu hỏi.')),
+     ('T01 c1 (đếm) -> loại', tkb, q('Lớp 10A1 có bao nhiêu tiết học Toán trong tuần?', ['2', '4', '3', '1'], 0, 'Tiết Toán xuất hiện ở tiết 2 và tiết 3, tổng cộng 2 tiết.')),
+     ('T01 c2 (nhiều nhất) -> loại', tkb, q('Tiết học nào trong tuần có nhiều môn học nhất?', ['Tiết 3', 'Tiết 1', 'Tiết 4', 'Tiết 2'], 3, 'Tiết 3 có 5 môn học, nhiều hơn các tiết khác.')),
+     ('T01 tốt -> giữ', "Thứ 2 - Tiết 1: Chào cờ\nThứ 3 - Tiết 2: Hóa học", q('Thứ 3, tiết 2 lớp học môn gì?', ['Toán', 'Hóa học', 'Ngữ văn', 'Vật lí'], 1, 'Theo thời khóa biểu, thứ 3 tiết 2 là Hóa học.')),
+    ]
+    results = {name: quiz_problem(item, src) for name, src, item in cases}
+    assert [name for name, reason in results.items() if reason is None] == ['Q01 c2 (tốt) -> giữ', 'T01 tốt -> giữ']

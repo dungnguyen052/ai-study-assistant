@@ -27,7 +27,7 @@ from app.core.config import get_settings
 from app.models import Document, Note, User
 from app.schemas.practice import Identifier, QuestionWrite
 from app.services.ownership import own_course, own_document
-from app.services.work_checker import WorkCheck, check_work
+from app.services.work_checker import WorkCheck, check_work, strip_labels
 
 MODEL_ID = 'Qwen/Qwen3-4B-Instruct-2507'
 MODEL_REVISION = 'cdbee75f17c01a7cc42f958dc650907174af0554'
@@ -196,6 +196,29 @@ def _contains_run(longer: list[str], shorter: list[str]) -> bool:
     return 0 < size < len(longer) and any(longer[i:i + size] == shorter for i in range(len(longer) - size + 1))
 
 
+# Câu hỏi phải đếm, cộng dồn hay so sánh trên cả bảng: model 4B hay tính sai và máy không kiểm chứng được.
+QUIZ_REASONING = ('nhieu nhat', 'it nhat', 'cao nhat', 'thap nhat', 'lon nhat', 'nho nhat',
+                  'nhieu hon', 'it hon', 'cao hon', 'thap hon', 'lon hon', 'nho hon',
+                  'tong cong', 'tong so', 'co bao nhieu', 'co may', 'bao nhieu lan', 'tat ca bao nhieu')
+QUIZ_INTERNAL = re.compile(r'avoid_\w+|control_\w+|source_text', re.IGNORECASE)
+
+
+def _has_run(tokens: list[str], run: list[str]) -> bool:
+    size = len(run)
+    return 0 < size <= len(tokens) and any(tokens[i:i + size] == run for i in range(len(tokens) - size + 1))
+
+
+def _longest_shared_run(a: list[str], b: list[str]) -> int:
+    best, row = 0, [0] * (len(b) + 1)
+    for x in a:
+        prev, row = row, [0] * (len(b) + 1)
+        for j, y in enumerate(b, 1):
+            if x == y:
+                row[j] = prev[j - 1] + 1
+                best = max(best, row[j])
+    return best
+
+
 def quiz_problem(item: QuestionWrite, source: str) -> str | None:
     """Lý do loại một câu trắc nghiệm không bám tài liệu, hoặc None nếu câu dùng được.
 
@@ -223,6 +246,24 @@ def quiz_problem(item: QuestionWrite, source: str) -> str | None:
         for b in options:
             if a is not b and _contains_run(b, a):
                 return 'các phương án gần trùng nhau'
+    if QUIZ_INTERNAL.search(item.prompt + ' ' + (item.explanation or '') + ' ' + ' '.join(item.options)):
+        return 'lộ chỉ dẫn nội bộ'
+    source_list = _quiz_tokens(source)
+    source_plain, prompt_plain = f" {' '.join(source_list)} ", f" {' '.join(prompt_tokens)} "
+    for phrase in QUIZ_REASONING:
+        if f' {phrase} ' in prompt_plain and f' {phrase} ' not in source_plain:
+            return 'câu hỏi cần đếm hoặc so sánh, không kiểm chứng được'
+    explanation = _quiz_tokens(item.explanation or '')
+    if not _has_run(explanation, answer_tokens) and any(
+            len(option) >= 2 and _has_run(explanation, option)
+            for index, option in enumerate(options) if index != item.correct_option_index):
+        return 'lời giải nói tới phương án khác, không phải đáp án'
+    for index, option in enumerate(options):
+        content = [t for t in option if t not in QUIZ_STOPWORDS]
+        if (index != item.correct_option_index and len(content) >= 4
+                and _longest_shared_run(option, source_list) >= 5
+                and sum(t in source_tokens for t in content) >= 0.9 * len(content)):
+            return 'một phương án nhiễu cũng đúng theo tài liệu'
     return None
 
 
@@ -714,8 +755,9 @@ class TutorEngine:
             'practice': ('Tạo JSON đúng QuestionWrite gồm prompt, options, correct_option_index bắt đầu từ 0 và explanation. '
                          'Giữ nguyên câu hỏi và lời giải từ đề đã kiểm chứng. Tạo các phương án khác nhau.'),
         }[request.mode]
-        payload = {'question': request.question, 'student_attempt': request.student_attempt}
-        check = check_work(request.question, request.student_attempt) if request.mode == 'correct' and not grounded else None
+        attempt = strip_labels(request.student_attempt) if request.student_attempt else request.student_attempt
+        payload = {'question': request.question, 'student_attempt': attempt}
+        check = check_work(request.question, attempt) if request.mode == 'correct' and not grounded else None
         if check is not None:
             control = CORRECT_VERIFIED
             payload['verified_check'] = check.as_payload()

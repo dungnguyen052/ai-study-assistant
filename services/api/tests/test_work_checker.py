@@ -74,3 +74,19 @@ def test_tutor_reply_is_kept_only_when_it_matches_the_verified_result():
     kept = 'Bước sai đầu tiên là bước 2: bạn chưa đổi 36 km/h sang m/s. 36 km/h = 10 m/s.'
     assert reconcile_correction(kept, wrong) == (kept, True)
     assert reconcile_correction('', wrong)[0] == correction_template(wrong)
+
+
+def test_label_lines_do_not_count_as_steps():
+    """Gemini hay chép cả dòng "Bài làm:"; số bước phải khớp với vở học sinh."""
+    check = check_work('Bài 2. Giải phương trình: 5x − 7 = 3x + 9',
+                       'Bài làm:\n5x − 7 = 3x + 9\n5x − 3x = 9 − 7\n2x = 2\nx = 1')
+    assert (check.verdict, check.step, check.student_line) == ('wrong', 2, '5x − 3x = 9 − 7')
+    assert check_work('Tính 4 + 4', 'Giải: 4 + 4 = 9').step == 1
+
+
+def test_wrong_order_of_operations_reads_naturally():
+    check = check_work('Tính: (12 + 8) × 5 − 30 : 6',
+                       '(12 + 8) × 5 − 30 : 6 = 20 × 5 − 30 : 6\n= 100 − 30 : 6\n= 70 : 6\n≈ 11,67')
+    assert (check.step, check.answer) == (3, '95')
+    assert '≈ 11,67' in check.reason and '35/3' not in check.reason
+    assert 'nhân, chia trước' in check.reason

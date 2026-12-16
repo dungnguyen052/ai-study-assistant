@@ -25,6 +25,7 @@ from urllib.request import Request, build_opener
 from pydantic import BaseModel
 
 from app.core.config import Settings
+from app.services.work_checker import strip_labels
 
 logger = logging.getLogger(__name__)
 # explain: giải thích hình; transcribe: chép chữ; transcribe_work: chép riêng đề bài và bài làm để Qwen chấm.
@@ -49,12 +50,15 @@ MODE_PROMPTS: dict[str, str] = {
     'explain': (
         'Giải thích nội dung hình ảnh: (1) cho biết ngắn gọn ảnh chứa gì; (2) nếu là biểu đồ, đồ thị, sơ đồ, hình vẽ, '
         'bảng hoặc ảnh thí nghiệm thì giải thích ý nghĩa, các thành phần và điểm chính; nếu chủ yếu là chữ thì tóm tắt ý chính; '
+        'nếu ảnh có chỗ sai rõ ràng (lỗi trong code, phép tính sai, chú thích mâu thuẫn với hình) thì chỉ ra chỗ sai đó; '
         '(3) kết thúc bằng 1-3 ý cần nhớ. Không chấm bài làm và không tạo câu hỏi.'
     ),
     'transcribe': (
         'Chép lại chính xác toàn bộ chữ và công thức trong ảnh theo đúng thứ tự đọc, giữ xuống dòng hợp lý. '
         'Trang nhiều cột thì chép hết cột trái rồi mới sang cột phải. '
-        'Biểu đồ hoặc bảng thì ghi mỗi số liệu thành một dòng đầy đủ nhãn, ví dụ "Lớp 10A - HK1 2023: 6,2". '
+        'Biểu đồ hoặc bảng thì ghi mỗi số liệu thành một dòng đầy đủ nhãn, ví dụ "Lớp 10A - HK1 2023: 6,2"; '
+        'bảng hai chiều (như thời khóa biểu) thì mỗi ô một dòng ghép tên hàng và tên cột, ví dụ "Thứ 2 - Tiết 1: Chào cờ", '
+        'không chép thành các dòng cách nhau bằng dấu phẩy. '
         'Không giải bài, không thêm nhận xét, không chào hỏi. Ghi [không đọc được] ở chỗ mờ. '
         'Nếu ảnh không có chữ hoặc số liệu học tập nào đọc được (ảnh trống, nhiễu, quá nhỏ, quá mờ, chỉ là tranh), '
         'đặt readable là false và ghi lý do ngắn trong issue. '
@@ -353,7 +357,7 @@ def parse_work(raw: str) -> tuple[str, str]:
     data = _json_object(raw)
     if data is None:
         raise ImageUnreadable('chưa tách được đề bài và bài làm')
-    problem, attempt = _text(data, 'problem'), _text(data, 'attempt')
+    problem, attempt = _text(data, 'problem'), strip_labels(_text(data, 'attempt'))
     if data.get('readable') is False or not (problem or attempt):
         raise ImageUnreadable(_text(data, 'issue'))
     return problem, attempt

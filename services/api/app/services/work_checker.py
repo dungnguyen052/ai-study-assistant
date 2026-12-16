@@ -214,8 +214,23 @@ def _close(a: Fraction, b: Fraction, approx: bool) -> bool:
     return abs(a - b) <= tolerance * max(abs(a), abs(b), Fraction(1, 100))
 
 
+LABEL = re.compile(r'^\s*(?:bài làm|bài giải|lời giải|giải|trả lời)\s*[:.]?\s*', re.IGNORECASE)
+
+
+def strip_labels(attempt: str) -> str:
+    """Bỏ nhãn "Bài làm:", "Giải:" ở đầu dòng: nhãn không phải một bước, để số bước khớp với vở của học sinh."""
+    lines = (LABEL.sub('', normalize('NFC', line), count=1).strip() for line in attempt.splitlines())
+    return '\n'.join(line for line in lines if line)
+
+
 def _lines(attempt: str) -> list[str]:
-    return [line.strip() for line in attempt.splitlines() if line.strip()][:MAX_LINES]
+    return strip_labels(attempt).splitlines()[:MAX_LINES]
+
+
+def _readable(value: Fraction) -> str:
+    """Số để đọc: phân số không hết thì ghi gần đúng (70 : 6 ≈ 11,67) thay vì 35/3."""
+    text = fmt(value)
+    return text if '/' not in text else '≈ ' + f'{float(value):.2f}'.replace('.', ',')
 
 
 def _roots_text(roots: set[Fraction]) -> str:
@@ -355,6 +370,7 @@ def _value(expr: str) -> Fraction:
 
 def check_arithmetic(attempt: str) -> WorkCheck | None:
     previous: Fraction | None = None
+    previous_expr = ''
     checked = 0
     for index, line in enumerate(_lines(attempt)):
         parsed = _math_text(line)
@@ -375,10 +391,14 @@ def check_arithmetic(attempt: str) -> WorkCheck | None:
         checked += 1
         for left, right in zip(values, values[1:]):
             if not _close(left, right, approx):
+                mixed = (previous_expr if continuation else expr.split('=')[0])
+                order = (' Nhớ thứ tự: nhân, chia trước; cộng, trừ sau.'
+                         if re.search(r'[*/]', mixed) and re.search(r'[+\-]', mixed) else '')
                 return WorkCheck('arithmetic', 'wrong', step=index + 1, student_line=line,
-                                 reason=f'Phép tính sai: giá trị đúng là {fmt(left)}, không phải {fmt(right)}.',
+                                 reason=f'Phép tính sai: giá trị đúng là {_readable(left)}, không phải {_readable(right)}.{order}',
                                  fix=f'= {fmt(left)}', answer=fmt(left))
         previous = values[-1]
+        previous_expr = expr.split('=')[-1]
     if not checked:
         return None
     return WorkCheck('arithmetic', 'calculations_ok', reason='Các phép tính số học đều đúng.')

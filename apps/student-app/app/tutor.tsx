@@ -819,7 +819,7 @@ function TutorWorkspace({ token, practice, documentId, noteCourseId, startImage,
             </View>}
             <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
               <Icon name="shield-check" size={17} color={C.muted} />
-              <Text style={{ ...s.small, flex: 1 }}>Ảnh được gửi tới Google Gemini để xử lý và không được lưu trên máy chủ của ứng dụng. Tránh gửi ảnh có thông tin cá nhân.</Text>
+              <Text style={{ ...s.small, flex: 1 }}>Không nên gửi ảnh chứa thông tin cá nhân.</Text>
             </View>
           </>
         ) : mode === "practice" ? (
@@ -871,7 +871,7 @@ function TutorWorkspace({ token, practice, documentId, noteCourseId, startImage,
         )}
         {!!error && <Text accessibilityRole="alert" style={{ color: C.danger }}>{error}</Text>}
         <View style={s.actions}>
-          <Action title={pending ? mode === "image" ? "Gemini đang đọc ảnh…" : "Đang hỏi gia sư…" : actionTitle} icon="sparkles" compact={compact}
+          <Action title={pending ? mode === "image" ? "Đang đọc ảnh…" : "Đang hỏi gia sư…" : actionTitle} icon="sparkles" compact={compact}
             onPress={ask} disabled={locked || needsSource || (mode === "image" && !image)} />
           {pending && <Action title="Hủy" secondary onPress={cancel} />}
         </View>
